@@ -99,7 +99,12 @@
         };
       };
 
-      nixosModules.default = import ./nix/module.nix;
+      nixosModules.default =
+        { pkgs, ... }:
+        {
+          imports = [ ./nix/module.nix ];
+          _module.args.crate2nixTools = crate2nix.tools.${pkgs.stdenv.hostPlatform.system};
+        };
     }
     // flake-utils.lib.eachDefaultSystem (
       system:
@@ -116,11 +121,9 @@
             "rust-analyzer"
           ];
         };
-        cargoNix = crate2nix.tools.${system}.appliedCargoNix {
-          name = "truesight";
-          src = ./.;
+        truesight = pkgs.callPackage ./nix/package.nix {
+          crate2nixTools = crate2nix.tools.${system};
         };
-        truesight = cargoNix.rootCrate.build;
       in
       {
         packages.default = truesight;

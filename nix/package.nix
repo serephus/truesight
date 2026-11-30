@@ -1,11 +1,9 @@
 {
   lib,
-  rustPlatform,
+  pkgs,
+  crate2nixTools,
 }:
-rustPlatform.buildRustPackage {
-  pname = "truesight";
-  version = (lib.importTOML ../Cargo.toml).package.version;
-
+let
   src = lib.cleanSourceWith {
     src = ../.;
     filter =
@@ -19,13 +17,18 @@ rustPlatform.buildRustPackage {
       && name != "example.json"
       && name != "result";
   };
-  cargoLock.lockFile = ../Cargo.lock;
 
-  meta = {
+  cargoNix = pkgs.callPackage (crate2nixTools.generatedCargoNix {
+    name = "truesight";
+    inherit src;
+  }) { };
+in
+cargoNix.rootCrate.build.overrideAttrs (previous: {
+  meta = (previous.meta or { }) // {
     description = "Dota 2 hero strength ratings from public ranked matches";
     homepage = "https://github.com/serephus/truesight";
     license = lib.licenses.mit;
     mainProgram = "truesight";
     platforms = lib.platforms.linux;
   };
-}
+})
