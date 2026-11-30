@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  crate2nixTools ? null,
   ...
 }:
 let
@@ -15,8 +16,12 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./package.nix { };
-      defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { }";
+      default =
+        if crate2nixTools == null then
+          throw "services.truesight.package must be set: import the module through the flake's nixosModules.default or provide a package explicitly"
+        else
+          pkgs.callPackage ./package.nix { inherit crate2nixTools; };
+      defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { inherit crate2nixTools; }";
       description = "Truesight package to run.";
     };
 

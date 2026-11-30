@@ -1,8 +1,9 @@
-{ lib, pkgs, ... }:
+{
+  lib,
+  pkgs,
+  crate2nixTools,
+}:
 let
-  cargoNix = import ../Cargo.nix { inherit pkgs; };
-in
-cargoNix.rootCrate.build.overrideAttrs (previous: {
   src = lib.cleanSourceWith {
     src = ../.;
     filter =
@@ -17,6 +18,12 @@ cargoNix.rootCrate.build.overrideAttrs (previous: {
       && name != "result";
   };
 
+  cargoNix = pkgs.callPackage (crate2nixTools.generatedCargoNix {
+    name = "truesight";
+    inherit src;
+  }) { };
+in
+cargoNix.rootCrate.build.overrideAttrs (previous: {
   meta = (previous.meta or { }) // {
     description = "Dota 2 hero strength ratings from public ranked matches";
     homepage = "https://github.com/serephus/truesight";
