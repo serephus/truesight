@@ -116,11 +116,7 @@
             "rust-analyzer"
           ];
         };
-        cargoNix = crate2nix.tools.${system}.appliedCargoNix {
-          name = "truesight";
-          src = ./.;
-        };
-        truesight = cargoNix.rootCrate.build;
+        truesight = pkgs.callPackage ./nix/package.nix { };
       in
       {
         packages.default = truesight;
@@ -134,6 +130,7 @@
               clickhouse
               curl
               jq
+              crate2nix.packages.${system}.default
             ];
           };
       }
