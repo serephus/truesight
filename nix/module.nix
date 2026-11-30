@@ -97,6 +97,34 @@ in
         default = null;
         description = "Sequence to start from on first boot. Defaults to the newest public match.";
       };
+      lagReport = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Periodically send the maximum observed collector lag via Telegram.";
+        };
+        intervalSecs = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 86400;
+          description = "Seconds between lag reports.";
+        };
+      };
+    };
+
+    telegram = {
+      botTokenFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = ''
+          File containing the Telegram bot token. Loaded through systemd
+          credentials so the secret does not appear in the unit file.
+        '';
+      };
+      chatId = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Telegram user or chat id that receives lag reports.";
+      };
     };
 
     ranker = {
@@ -232,6 +260,27 @@ in
         assertion = cfg.collector.minPollIntervalMs <= cfg.collector.maxPollIntervalMs;
         message = "services.truesight.collector.minPollIntervalMs must be <= maxPollIntervalMs";
       }
+      {
+        assertion =
+          !cfg.collector.lagReport.enable
+          || cfg.telegram.botTokenFile != null
+          || cfg.environment ? TRUESIGHT_TELEGRAM_BOT_TOKEN
+          || cfg.environment ? TRUESIGHT_TELEGRAM_BOT_TOKEN_FILE;
+        message = ''
+          services.truesight.telegram.botTokenFile is required when lag reports
+          are enabled (or provide TRUESIGHT_TELEGRAM_BOT_TOKEN in environment).
+        '';
+      }
+      {
+        assertion =
+          !cfg.collector.lagReport.enable
+          || cfg.telegram.chatId != null
+          || cfg.environment ? TRUESIGHT_TELEGRAM_CHAT_ID;
+        message = ''
+          services.truesight.telegram.chatId is required when lag reports are
+          enabled (or provide TRUESIGHT_TELEGRAM_CHAT_ID in environment).
+        '';
+      }
     ];
 
     users.users.${cfg.user} = {
@@ -277,7 +326,9 @@ in
           lib.optional (cfg.steamApiKeysFile != null)
             "steam_api_keys:${toString cfg.steamApiKeysFile}"
           ++ lib.optional (cfg.clickhouse.passwordFile != null)
-            "clickhouse_password:${toString cfg.clickhouse.passwordFile}";
+            "clickhouse_password:${toString cfg.clickhouse.passwordFile}"
+          ++ lib.optional (cfg.telegram.botTokenFile != null)
+            "telegram_bot_token:${toString cfg.telegram.botTokenFile}";
 
         Environment =
           [
@@ -291,6 +342,8 @@ in
             "TRUESIGHT_MIN_POLL_INTERVAL_MS=${toString cfg.collector.minPollIntervalMs}"
             "TRUESIGHT_MAX_POLL_INTERVAL_MS=${toString cfg.collector.maxPollIntervalMs}"
             "TRUESIGHT_BATCH_SIZE=${toString cfg.collector.batchSize}"
+            "TRUESIGHT_LAG_REPORT_ENABLED=${bool cfg.collector.lagReport.enable}"
+            "TRUESIGHT_LAG_REPORT_INTERVAL_SECS=${toString cfg.collector.lagReport.intervalSecs}"
             "TRUESIGHT_RANKER_ENABLED=${bool cfg.ranker.enable}"
             "TRUESIGHT_RANK_INTERVAL_SECS=${toString cfg.ranker.interval}"
             "TRUESIGHT_REGULARIZATION=${toString cfg.ranker.lambda}"
@@ -304,6 +357,8 @@ in
             "TRUESIGHT_PATCH_START=${toString cfg.patch.start}"
           ++ lib.optional (cfg.patch.name != "")
             "TRUESIGHT_PATCH_NAME=${cfg.patch.name}"
+          ++ lib.optional (cfg.telegram.chatId != null)
+            "TRUESIGHT_TELEGRAM_CHAT_ID=${cfg.telegram.chatId}"
           ++ lib.mapAttrsToList (name: value: "${name}=${value}") cfg.environment;
 
         NoNewPrivileges = true;

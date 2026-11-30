@@ -153,6 +153,13 @@ Everything is environment-driven (no CLI flags).
 | `TRUESIGHT_MAX_POLL_INTERVAL_MS` | `30000` | Slowest interval; becomes the rate floor |
 | `TRUESIGHT_BATCH_SIZE` | `100` | Matches per Steam call (max 100) |
 | `TRUESIGHT_START_SEQ` | latest | First-boot sequence override; can be used to backfill |
+| `TRUESIGHT_LAG_REPORT_ENABLED` | `false` | Send the maximum observed lag to Telegram |
+| `TRUESIGHT_LAG_REPORT_INTERVAL_SECS` | `86400` | Seconds between lag reports |
+| `TRUESIGHT_TELEGRAM_BOT_TOKEN` | — | Bot token used to send reports |
+| `TRUESIGHT_TELEGRAM_BOT_TOKEN_FILE` | — | File containing the bot token |
+| `TRUESIGHT_TELEGRAM_CHAT_ID` | — | Telegram user or chat that receives reports |
+| `TRUESIGHT_TELEGRAM_BASE_URL` | `https://api.telegram.org` | Override for tests |
+| `TRUESIGHT_TELEGRAM_TIMEOUT_SECS` | `15` | Telegram HTTP timeout |
 | `TRUESIGHT_CLICKHOUSE_URL` | `http://127.0.0.1:8123` | ClickHouse HTTP endpoint |
 | `TRUESIGHT_CLICKHOUSE_DATABASE` | `truesight` | Database name |
 | `TRUESIGHT_CLICKHOUSE_USER` | `default` | ClickHouse user |
@@ -173,15 +180,34 @@ Invalid numeric or boolean values are rejected at startup instead of silently
 falling back to defaults.
 
 Secrets can also be supplied through systemd credentials: if
-`$CREDENTIALS_DIRECTORY` exists, Truesight reads `steam_api_keys` and
-`clickhouse_password` from it.
+`$CREDENTIALS_DIRECTORY` exists, Truesight reads `steam_api_keys`,
+`clickhouse_password`, and `telegram_bot_token` from it.
+
+### Daily lag reports
+
+The collector can send its maximum observed lag to a Telegram user once a day.
+It records the highest `lag_seconds` and `lag_matches` seen since the previous
+report, then posts a message like:
+
+```
+Truesight collector lag report
+Max time lag: 2m 14s (313 matches)
+Observed at: unix 1764512345
+Samples: 288 known, 0 unknown
+Cursor: 123456789
+```
+
+Enable it with `TRUESIGHT_LAG_REPORT_ENABLED=true` and configure
+`TRUESIGHT_TELEGRAM_BOT_TOKEN` plus `TRUESIGHT_TELEGRAM_CHAT_ID`. Failed sends
+are retried after 10 minutes; the accumulated maximum is kept until a report is
+delivered successfully.
 
 ### Log redaction
 
 Tracing output is wrapped in a redacting writer:
 
-- every configured Steam API key and the ClickHouse password are replaced with
-  `[REDACTED]`;
+- every configured Steam API key, the ClickHouse password, and the Telegram bot
+  token are replaced with `[REDACTED]`;
 - values of sensitive query parameters (`key`, `password`, `token`, `secret`,
   etc.) are masked even if the value was not registered up front;
 - internal `reqwest` URLs are stripped from request errors.
@@ -211,6 +237,16 @@ The flake exports `nixosModules.default`:
             port = 8080;
             openFirewall = true;
             steamApiKeysFile = "/run/secrets/steam_api_keys";
+
+            # Optional: daily maximum-lag report via a Telegram bot.
+            collector.lagReport = {
+              enable = true;
+              intervalSecs = 86400;
+            };
+            telegram = {
+              botTokenFile = "/run/secrets/telegram_bot_token";
+              chatId = "123456789";
+            };
 
             patch = {
               name = "7.40";

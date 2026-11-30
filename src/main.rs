@@ -9,6 +9,7 @@ mod ranker;
 mod rating;
 mod redact;
 mod steam;
+mod telegram;
 mod web;
 
 use anyhow::{Context, Result, bail};
@@ -28,7 +29,14 @@ async fn main() -> Result<()> {
             .keys
             .iter()
             .cloned()
-            .chain(std::iter::once(cfg.clickhouse.password.clone())),
+            .chain(std::iter::once(cfg.clickhouse.password.clone()))
+            .chain(
+                cfg.collector
+                    .lag_report
+                    .telegram
+                    .as_ref()
+                    .map(|telegram| telegram.bot_token.clone()),
+            ),
     );
     init_tracing(&cfg.log, redactor);
 

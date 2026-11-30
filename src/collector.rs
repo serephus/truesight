@@ -2,6 +2,7 @@ use crate::ch::ClickHouse;
 use crate::config::CollectorConfig;
 use crate::model::{Accumulator, Match, RawMatchRow, StateRow};
 use crate::steam::{Head, SteamClient, Throttle};
+use crate::telegram::TelegramClient;
 use anyhow::{Context, Result};
 use clickhouse::Row;
 use clickhouse::sql::Identifier;
@@ -33,6 +34,7 @@ const CATCH_UP_HORIZON: Duration = Duration::from_secs(2 * 60 * 60);
 const MIN_ERROR_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_ERROR_BACKOFF: Duration = Duration::from_secs(30);
 const DEFAULT_STREAM_RATE_MPS: f64 = 1000.0 / 60.0;
+const LAG_REPORT_RETRY: Duration = Duration::from_secs(600);
 
 /// Discovers a request-rate ceiling that does not trigger Valve 429s.
 ///
@@ -380,6 +382,103 @@ fn assess_throttle(
     global
 }
 
+/// Accumulates lag samples between scheduled daily Telegram reports.
+#[derive(Debug)]
+struct LagReportState {
+    interval: Duration,
+    next_report: Instant,
+    max_lag_seconds: Option<f64>,
+    max_lag_matches: Option<u64>,
+    max_lag_at: Option<u64>,
+    observed: u64,
+    unknown: u64,
+    cursor: u64,
+}
+
+impl LagReportState {
+    fn new(interval: Duration, now: Instant) -> Self {
+        Self {
+            interval,
+            next_report: now + interval,
+            max_lag_seconds: None,
+            max_lag_matches: None,
+            max_lag_at: None,
+            observed: 0,
+            unknown: 0,
+            cursor: 0,
+        }
+    }
+
+    fn observe(&mut self, lag_matches: Option<u64>, lag_seconds: Option<f64>, cursor: u64) {
+        self.cursor = cursor;
+        let (Some(matches), Some(seconds)) = (lag_matches, lag_seconds) else {
+            self.unknown = self.unknown.saturating_add(1);
+            return;
+        };
+        self.observed = self.observed.saturating_add(1);
+        if self.max_lag_matches.is_none_or(|max| matches > max) {
+            self.max_lag_matches = Some(matches);
+        }
+        if self.max_lag_seconds.is_none_or(|max| seconds > max) {
+            self.max_lag_seconds = Some(seconds);
+            self.max_lag_at = Some(now_secs() as u64);
+        }
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        now >= self.next_report
+    }
+
+    fn message(&self) -> String {
+        let mut message = String::from("Truesight collector lag report\n");
+        match self.max_lag_seconds {
+            Some(seconds) => {
+                message.push_str(&format!(
+                    "Max time lag: {} ({} matches)\n",
+                    format_duration(seconds.round() as u64),
+                    self.max_lag_matches.unwrap_or(0)
+                ));
+                if let Some(at) = self.max_lag_at {
+                    message.push_str(&format!("Observed at: unix {at}\n"));
+                }
+            }
+            None => message.push_str("Max time lag: unknown (no head sample in the window)\n"),
+        }
+        message.push_str(&format!(
+            "Samples: {} known, {} unknown\n",
+            self.observed, self.unknown
+        ));
+        message.push_str(&format!("Cursor: {}", self.cursor));
+        message
+    }
+
+    fn mark_sent(&mut self, now: Instant) {
+        self.next_report = now + self.interval;
+        self.max_lag_seconds = None;
+        self.max_lag_matches = None;
+        self.max_lag_at = None;
+        self.observed = 0;
+        self.unknown = 0;
+    }
+
+    fn mark_failed(&mut self, now: Instant) {
+        self.next_report = now + LAG_REPORT_RETRY.min(self.interval);
+    }
+}
+
+fn format_duration(total_secs: u64) -> String {
+    let hours = total_secs / 3600;
+    let minutes = (total_secs % 3600) / 60;
+    let seconds = total_secs % 60;
+    if hours > 0 {
+        format!("{hours}h {minutes}m {seconds}s")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds}s")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 pub async fn run(
     ch: ClickHouse,
     steam: SteamClient,
@@ -426,6 +525,25 @@ pub async fn run(
     let mut consecutive_errors = 0u32;
     let mut consecutive_empty = 0u32;
     let mut throttle_tracker = ThrottleTracker::new(steam.key_count());
+
+    let mut lag_reporter = if cfg.lag_report.enabled {
+        let telegram = cfg
+            .lag_report
+            .telegram
+            .as_ref()
+            .context("lag reporting is enabled but no Telegram configuration is available")?;
+        let reporter = (
+            TelegramClient::new(telegram)?,
+            LagReportState::new(cfg.lag_report.interval, Instant::now()),
+        );
+        info!(
+            interval_secs = cfg.lag_report.interval.as_secs(),
+            "daily lag reporting enabled"
+        );
+        Some(reporter)
+    } else {
+        None
+    };
 
     info!(
         cursor,
@@ -493,6 +611,29 @@ pub async fn run(
         let now = Instant::now();
         let lag_matches = head.lag_matches(cursor, now);
         let lag_seconds = head.lag_seconds(cursor, now);
+        if let Some((telegram, state)) = lag_reporter.as_mut() {
+            state.observe(lag_matches, lag_seconds, cursor);
+            if state.is_due(now) {
+                let message = state.message();
+                let max_lag_seconds = state.max_lag_seconds;
+                match telegram.send_message(&message).await {
+                    Ok(()) => {
+                        info!(
+                            max_lag_seconds = max_lag_seconds.unwrap_or(0.0),
+                            "sent daily lag report via Telegram"
+                        );
+                        state.mark_sent(Instant::now());
+                    }
+                    Err(error) => {
+                        warn!(
+                            error = %format!("{error:#}"),
+                            "failed to send daily lag report via Telegram; will retry"
+                        );
+                        state.mark_failed(Instant::now());
+                    }
+                }
+            }
+        }
         let mut behind = lag_matches.map(|lag| lag > 0).unwrap_or(true);
         let mut target_rate = match lag_matches {
             Some(lag) => governor.target_rate(head.rate_mps(), lag, cfg.batch_size),
@@ -1253,5 +1394,50 @@ mod tests {
         assert_eq!(error_backoff(3), Duration::from_secs(30));
         assert_eq!(error_backoff(4), Duration::from_secs(30));
         assert_eq!(error_backoff(10), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn formats_lag_durations() {
+        assert_eq!(format_duration(0), "0s");
+        assert_eq!(format_duration(59), "59s");
+        assert_eq!(format_duration(61), "1m 1s");
+        assert_eq!(format_duration(3661), "1h 1m 1s");
+    }
+
+    #[test]
+    fn lag_report_tracks_the_maximum_and_resets() {
+        let start = Instant::now();
+        let interval = Duration::from_secs(86_400);
+        let mut state = LagReportState::new(interval, start);
+        state.observe(Some(10), Some(5.0), 100);
+        state.observe(Some(30), Some(12.0), 120);
+        state.observe(Some(20), Some(8.0), 150);
+
+        assert_eq!(state.max_lag_matches, Some(30));
+        assert_eq!(state.max_lag_seconds, Some(12.0));
+        assert!(!state.is_due(start));
+        assert!(state.is_due(start + interval));
+
+        let message = state.message();
+        assert!(message.contains("Max time lag: 12s (30 matches)"));
+        assert!(message.contains("Samples: 3 known, 0 unknown"));
+        assert!(message.contains("Cursor: 150"));
+
+        state.mark_sent(start + interval);
+        assert_eq!(state.max_lag_seconds, None);
+        assert_eq!(state.observed, 0);
+        assert!(!state.is_due(start + interval));
+        assert!(state.is_due(start + interval * 2));
+    }
+
+    #[test]
+    fn lag_report_handles_unknown_samples() {
+        let start = Instant::now();
+        let mut state = LagReportState::new(Duration::from_secs(60), start);
+        state.observe(None, None, 5);
+
+        let message = state.message();
+        assert!(message.contains("Max time lag: unknown"));
+        assert!(message.contains("Samples: 0 known, 1 unknown"));
     }
 }
