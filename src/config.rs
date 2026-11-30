@@ -68,6 +68,33 @@ pub struct CollectorConfig {
     pub max_poll_interval: Duration,
     pub batch_size: u32,
     pub start_seq: Option<u64>,
+    pub lag_report: LagReportConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct LagReportConfig {
+    pub enabled: bool,
+    pub interval: Duration,
+    pub telegram: Option<TelegramConfig>,
+}
+
+#[derive(Clone)]
+pub struct TelegramConfig {
+    pub base_url: String,
+    pub bot_token: String,
+    pub chat_id: String,
+    pub timeout: Duration,
+}
+
+impl fmt::Debug for TelegramConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TelegramConfig")
+            .field("base_url", &self.base_url)
+            .field("bot_token", &"[REDACTED]")
+            .field("chat_id", &self.chat_id)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +197,17 @@ impl Config {
         let raw_retention_days = env_u32("TRUESIGHT_RAW_RETENTION_DAYS", 0)?;
         let snapshot_retention_days = env_u32("TRUESIGHT_SNAPSHOT_RETENTION_DAYS", 180)?;
 
+        let lag_report_enabled = env_bool("TRUESIGHT_LAG_REPORT_ENABLED", false)?;
+        let telegram = read_telegram()?;
+        if lag_report_enabled && telegram.is_none() {
+            bail!(
+                "TRUESIGHT_LAG_REPORT_ENABLED requires a Telegram bot token and chat id; \
+                 set TRUESIGHT_TELEGRAM_BOT_TOKEN (or _FILE) and TRUESIGHT_TELEGRAM_CHAT_ID"
+            );
+        }
+        let lag_report_interval =
+            Duration::from_secs(env_u64("TRUESIGHT_LAG_REPORT_INTERVAL_SECS", 86_400)?.max(1));
+
         Ok(Self {
             bind,
             log: env_string("TRUESIGHT_LOG")
@@ -189,6 +227,11 @@ impl Config {
                             .with_context(|| format!("invalid TRUESIGHT_START_SEQ: {v}"))
                     })
                     .transpose()?,
+                lag_report: LagReportConfig {
+                    enabled: lag_report_enabled,
+                    interval: lag_report_interval,
+                    telegram,
+                },
             },
             ranker: RankerConfig {
                 enabled: env_bool("TRUESIGHT_RANKER_ENABLED", true)?,
@@ -234,6 +277,35 @@ fn read_keys() -> Result<Vec<String>> {
         "steam_api_keys",
     )?;
     Ok(raw.map(|v| split_keys(&v)).unwrap_or_default())
+}
+
+fn read_telegram() -> Result<Option<TelegramConfig>> {
+    let token = read_secret(
+        "TRUESIGHT_TELEGRAM_BOT_TOKEN",
+        "TRUESIGHT_TELEGRAM_BOT_TOKEN_FILE",
+        "telegram_bot_token",
+    )?;
+    let chat_id = env_string("TRUESIGHT_TELEGRAM_CHAT_ID");
+    let (bot_token, chat_id) = match (token, chat_id) {
+        (None, None) => return Ok(None),
+        (Some(token), Some(chat_id)) => (token, chat_id),
+        (Some(_), None) => {
+            bail!("TRUESIGHT_TELEGRAM_CHAT_ID is required when a Telegram bot token is configured")
+        }
+        (None, Some(_)) => bail!(
+            "a Telegram bot token is required when TRUESIGHT_TELEGRAM_CHAT_ID is set; \
+             set TRUESIGHT_TELEGRAM_BOT_TOKEN or TRUESIGHT_TELEGRAM_BOT_TOKEN_FILE"
+        ),
+    };
+    Ok(Some(TelegramConfig {
+        base_url: env_string("TRUESIGHT_TELEGRAM_BASE_URL")
+            .unwrap_or_else(|| "https://api.telegram.org".into())
+            .trim_end_matches('/')
+            .to_owned(),
+        bot_token,
+        chat_id,
+        timeout: Duration::from_secs(env_u64("TRUESIGHT_TELEGRAM_TIMEOUT_SECS", 15)?),
+    }))
 }
 
 /// Reads a secret from `NAME`, then `NAME_FILE`, then systemd's
@@ -357,6 +429,16 @@ mod tests {
         };
         let debug = format!("{clickhouse:?}");
         assert!(!debug.contains("hunter2"));
+        assert!(debug.contains("[REDACTED]"));
+
+        let telegram = TelegramConfig {
+            base_url: "https://api.telegram.org".into(),
+            bot_token: "123:super-secret".into(),
+            chat_id: "42".into(),
+            timeout: Duration::from_secs(1),
+        };
+        let debug = format!("{telegram:?}");
+        assert!(!debug.contains("super-secret"));
         assert!(debug.contains("[REDACTED]"));
     }
 }
