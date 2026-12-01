@@ -36,7 +36,7 @@
         name = "truesight";
 
         description = "Dota 2 hero strength ratings from the public ranked match stream";
-        homepage = "https://github.com/serephus/truesight";
+        homepage = "https://truesight.sereph.us";
         topics = [
           "rust"
           "dota2"
