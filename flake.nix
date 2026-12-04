@@ -23,6 +23,7 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       flake-utils,
       nixit,
@@ -30,6 +31,22 @@
       crate2nix,
       ...
     }:
+    let
+      buildInfo = {
+        gitSha =
+          let
+            dirty = self.dirtyShortRev or null;
+            clean = self.shortRev or null;
+          in
+          if dirty != null then
+            dirty
+          else if clean != null then
+            clean
+          else
+            "unknown";
+        buildDate = self.lastModifiedDate or "unknown";
+      };
+    in
     {
       githubRepositories.truesight = nixit.lib.githubRepository {
         owner = "serephus";
@@ -112,6 +129,7 @@
         {
           imports = [ ./nix/module.nix ];
           _module.args.crate2nixTools = crate2nix.tools.${pkgs.stdenv.hostPlatform.system};
+          _module.args.truesightBuild = buildInfo;
         };
     }
     // flake-utils.lib.eachDefaultSystem (
@@ -131,6 +149,7 @@
         };
         truesight = pkgs.callPackage ./nix/package.nix {
           crate2nixTools = crate2nix.tools.${system};
+          inherit (buildInfo) gitSha buildDate;
         };
       in
       {

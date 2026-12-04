@@ -3,6 +3,7 @@
   lib,
   pkgs,
   crate2nixTools ? null,
+  truesightBuild ? { },
   ...
 }:
 let
@@ -20,8 +21,12 @@ in
         if crate2nixTools == null then
           throw "services.truesight.package must be set: import the module through the flake's nixosModules.default or provide a package explicitly"
         else
-          pkgs.callPackage ./package.nix { inherit crate2nixTools; };
-      defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { inherit crate2nixTools; }";
+          pkgs.callPackage ./package.nix {
+            inherit crate2nixTools;
+            gitSha = truesightBuild.gitSha or "unknown";
+            buildDate = truesightBuild.buildDate or "unknown";
+          };
+      defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { inherit crate2nixTools; gitSha = ...; buildDate = ...; }";
       description = "Truesight package to run.";
     };
 

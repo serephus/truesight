@@ -2,6 +2,8 @@
   lib,
   pkgs,
   crate2nixTools,
+  gitSha ? "unknown",
+  buildDate ? "unknown",
 }:
 let
   src = lib.cleanSourceWith {
@@ -24,6 +26,9 @@ let
   }) { };
 in
 cargoNix.rootCrate.build.overrideAttrs (previous: {
+  TRUESIGHT_GIT_SHA_OVERRIDE = gitSha;
+  TRUESIGHT_BUILD_DATE_OVERRIDE = buildDate;
+
   meta = (previous.meta or { }) // {
     description = "Dota 2 hero strength ratings from public ranked matches";
     homepage = "https://github.com/serephus/truesight";

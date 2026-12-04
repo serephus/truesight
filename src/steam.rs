@@ -5,7 +5,7 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tracing::{debug, warn};
+use tracing::debug;
 
 const HISTORY_PATH: &str = "/IDOTA2Match_570/GetMatchHistoryBySequenceNum/v1/";
 const LATEST_PATH: &str = "/IDOTA2Match_570/GetMatchHistory/v1/";
@@ -224,10 +224,10 @@ impl SteamClient {
                             },
                             Err(error) => {
                                 self.mark_transient(index);
-                                last_error = Some(anyhow!(
-                                    "failed to read Steam response body: {}",
-                                    error.without_url()
-                                ));
+                                last_error = Some(
+                                    anyhow::Error::new(error.without_url())
+                                        .context("failed to read Steam response body"),
+                                );
                                 // Re-trying a stalled body read would multiply the
                                 // request timeout; let the collector's error
                                 // backoff decide when to try again.
@@ -253,13 +253,15 @@ impl SteamClient {
                             }
                             _ => self.mark_transient(index),
                         }
-                        warn!(%status, attempt, "Steam request failed");
+                        debug!(%status, attempt, "Steam request attempt failed");
                         last_error = Some(anyhow!("Steam returned HTTP {status}"));
                     }
                 }
                 Err(error) => {
                     self.mark_transient(index);
-                    last_error = Some(anyhow!("Steam request failed: {}", error.without_url()));
+                    last_error = Some(
+                        anyhow::Error::new(error.without_url()).context("Steam request failed"),
+                    );
                 }
             }
 
