@@ -4,8 +4,9 @@ use crate::period::Period;
 use anyhow::Result;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderName, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::get,
 };
@@ -16,16 +17,21 @@ use std::{
     collections::HashMap,
     future::IntoFuture,
     net::SocketAddr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 use tower_http::{
-    compression::CompressionLayer, set_header::SetResponseHeaderLayer, timeout::TimeoutLayer,
-    trace::TraceLayer,
+    compression::CompressionLayer,
+    set_header::SetResponseHeaderLayer,
+    timeout::TimeoutLayer,
+    trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer},
 };
-use tracing::{error, info, warn};
+use tracing::{Level, error, info, warn};
 
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const APP_JS: &str = include_str!("../assets/app.js");
@@ -36,6 +42,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_TRENDING_LIMIT: usize = 5;
 const MAX_TRENDING_LIMIT: usize = 50;
+const REQUEST_ID_HEADER: &str = "x-request-id";
+static REQUEST_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -68,6 +76,27 @@ impl AppState {
     }
 }
 
+fn next_request_id() -> HeaderValue {
+    let sequence = REQUEST_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    HeaderValue::from_str(&format!("{millis:x}-{sequence:x}"))
+        .expect("request ids are valid header values")
+}
+
+async fn add_request_id(mut request: Request, next: Next) -> Response {
+    let request_id = next_request_id();
+    let header_name = HeaderName::from_static(REQUEST_ID_HEADER);
+    request
+        .headers_mut()
+        .insert(header_name.clone(), request_id.clone());
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(header_name, request_id);
+    response
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
@@ -78,11 +107,28 @@ pub fn router(state: AppState) -> Router {
         .route("/api/trending", get(trending))
         .route("/api/heroes/{hero_id}", get(hero_detail))
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
         ))
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|request: &Request| {
+                    let request_id = request
+                        .headers()
+                        .get(REQUEST_ID_HEADER)
+                        .and_then(|value| value.to_str().ok())
+                        .unwrap_or("-");
+                    tracing::info_span!(
+                        "http",
+                        request_id = %request_id,
+                        method = %request.method(),
+                        path = %request.uri().path(),
+                    )
+                })
+                .on_request(DefaultOnRequest::new().level(Level::TRACE))
+                .on_response(DefaultOnResponse::new().level(Level::INFO)),
+        )
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -103,10 +149,20 @@ pub fn router(state: AppState) -> Router {
                  frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             ),
         ))
+        .layer(middleware::from_fn(add_request_id))
         .with_state(state)
 }
 
 pub async fn serve(state: AppState, bind: SocketAddr, ct: CancellationToken) -> Result<()> {
+    serve_with_timeout(state, bind, ct, SHUTDOWN_TIMEOUT).await
+}
+
+async fn serve_with_timeout(
+    state: AppState,
+    bind: SocketAddr,
+    ct: CancellationToken,
+    shutdown_timeout: Duration,
+) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(bind).await?;
     info!(%bind, "web server listening");
     let shutdown = ct.clone();
@@ -120,7 +176,7 @@ pub async fn serve(state: AppState, bind: SocketAddr, ct: CancellationToken) -> 
         _ = ct.cancelled() => {
             // The timeout starts here, not when the server starts, so a normal
             // long-running server is not killed after SHUTDOWN_TIMEOUT.
-            match tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut server).await {
+            match tokio::time::timeout(shutdown_timeout, &mut server).await {
                 Ok(result) => result?,
                 Err(_) => warn!("web server shutdown timed out; forcing exit"),
             }
@@ -988,5 +1044,149 @@ mod tests {
             radiant_advantage: 0.5,
         };
         assert_eq!(effective_window_end(&model), 2_000);
+    }
+
+    fn test_state() -> AppState {
+        AppState::new(
+            ClickHouse::new(
+                "http://127.0.0.1:1",
+                "test",
+                "",
+                "",
+                Duration::from_millis(100),
+            )
+            .unwrap(),
+        )
+    }
+
+    async fn response_request_id(app: Router) -> String {
+        use tower::ServiceExt;
+
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        response
+            .headers()
+            .get(REQUEST_ID_HEADER)
+            .expect("missing x-request-id response header")
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn requests_get_unique_ids_and_echo_them() {
+        let app = router(test_state());
+        let first = response_request_id(app.clone()).await;
+        let second = response_request_id(app).await;
+        assert!(!first.is_empty());
+        assert_ne!(first, second);
+    }
+
+    #[derive(Clone)]
+    struct TestWriter(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for TestWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TestWriter {
+        type Writer = TestWriter;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    static LOG_BUFFER: std::sync::LazyLock<Arc<std::sync::Mutex<Vec<u8>>>> =
+        std::sync::LazyLock::new(|| Arc::new(std::sync::Mutex::new(Vec::new())));
+    static LOG_INIT: std::sync::Once = std::sync::Once::new();
+
+    fn init_log_capture() {
+        LOG_INIT.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(TestWriter(LOG_BUFFER.clone()))
+                .with_ansi(false)
+                .with_max_level(Level::INFO)
+                .finish();
+            let _ = tracing::subscriber::set_global_default(subscriber);
+        });
+    }
+
+    #[tokio::test]
+    async fn access_log_includes_request_id_and_status() {
+        use tower::ServiceExt;
+
+        init_log_capture();
+        LOG_BUFFER.lock().unwrap().clear();
+
+        let response = router(test_state())
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let request_id = response
+            .headers()
+            .get(REQUEST_ID_HEADER)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let logs = String::from_utf8(LOG_BUFFER.lock().unwrap().clone()).unwrap();
+        let line = logs
+            .lines()
+            .find(|line| line.contains(&format!("request_id={request_id}")))
+            .unwrap_or_else(|| panic!("access log is missing the request id: {logs}"));
+
+        assert!(
+            line.contains("status=200"),
+            "access log is missing the status: {line}"
+        );
+        assert!(
+            line.contains("path=/"),
+            "access log is missing the path: {line}"
+        );
+    }
+
+    #[tokio::test]
+    async fn server_lifetime_is_not_limited_by_the_shutdown_timeout() {
+        let ct = CancellationToken::new();
+        let handle = tokio::spawn(serve_with_timeout(
+            test_state(),
+            "127.0.0.1:0".parse().unwrap(),
+            ct.clone(),
+            Duration::from_millis(50),
+        ));
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !handle.is_finished(),
+            "web server exited before shutdown was requested"
+        );
+
+        ct.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("web server did not stop after cancellation")
+            .expect("web server task panicked");
+        assert!(result.is_ok());
     }
 }

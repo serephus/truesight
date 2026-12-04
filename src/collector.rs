@@ -976,6 +976,21 @@ pub async fn reparse(ch: &ClickHouse, ct: &CancellationToken) -> Result<()> {
     Ok(())
 }
 
+/// Runs the one-shot reparse, then waits for shutdown.
+///
+/// The supervisor treats any task that returns `Ok(())` as an unexpected
+/// exit, so a task with nothing to do must not finish on its own.
+pub async fn reparse_then_wait(ch: &ClickHouse, ct: &CancellationToken) -> Result<()> {
+    if let Err(error) = reparse(ch, ct).await {
+        warn!(
+            error = %format!("{error:#}"),
+            "failed to reparse stored raw matches"
+        );
+    }
+    ct.cancelled().await;
+    Ok(())
+}
+
 async fn load_cursor(ch: &ClickHouse) -> Result<Option<u64>> {
     let rows: Vec<StateValue> = ch
         .query_with(
@@ -1439,5 +1454,38 @@ mod tests {
         let message = state.message();
         assert!(message.contains("Max time lag: unknown"));
         assert!(message.contains("Samples: 0 known, 1 unknown"));
+    }
+
+    #[tokio::test]
+    async fn one_shot_reparse_task_waits_for_shutdown() {
+        // An unreachable ClickHouse makes reparse fail quickly; the wrapper
+        // must then stay alive instead of returning and triggering shutdown.
+        let ch = ClickHouse::new(
+            "http://127.0.0.1:1",
+            "test",
+            "",
+            "",
+            Duration::from_millis(100),
+        )
+        .unwrap();
+        let ct = CancellationToken::new();
+        let handle = tokio::spawn({
+            let ch = ch.clone();
+            let ct = ct.clone();
+            async move { reparse_then_wait(&ch, &ct).await }
+        });
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !handle.is_finished(),
+            "reparse task exited before shutdown was requested"
+        );
+
+        ct.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("reparse task did not stop after cancellation")
+            .expect("reparse task panicked");
+        assert!(result.is_ok());
     }
 }

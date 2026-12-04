@@ -49,6 +49,8 @@ async fn main() -> Result<()> {
 
     info!(
         version = env!("CARGO_PKG_VERSION"),
+        git_sha = env!("TRUESIGHT_GIT_SHA"),
+        build_date = env!("TRUESIGHT_BUILD_DATE"),
         bind = %cfg.bind,
         database = %cfg.clickhouse.database,
         patch = cfg.ranker.patch.as_ref().map(|p| p.name.as_str()).unwrap_or(""),
@@ -102,15 +104,7 @@ async fn main() -> Result<()> {
     {
         let ch = ch.clone();
         let ct = ct.clone();
-        tasks.spawn(async move {
-            if let Err(error) = collector::reparse(&ch, &ct).await {
-                warn!(error = %format!("{error:#}"), "failed to reparse stored raw matches");
-            }
-            // The reparse is one-shot; keep the task alive until shutdown so it
-            // is not mistaken for a service task that exited unexpectedly.
-            ct.cancelled().await;
-            Ok(())
-        });
+        tasks.spawn(async move { collector::reparse_then_wait(&ch, &ct).await });
     }
 
     if cfg.ranker.enabled {
@@ -229,5 +223,14 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {}
         _ = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn build_metadata_is_embedded() {
+        assert!(!env!("TRUESIGHT_GIT_SHA").trim().is_empty());
+        assert!(!env!("TRUESIGHT_BUILD_DATE").trim().is_empty());
     }
 }
