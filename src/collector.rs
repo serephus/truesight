@@ -390,6 +390,8 @@ struct LagReportState {
     max_lag_seconds: Option<f64>,
     max_lag_matches: Option<u64>,
     max_lag_at: Option<u64>,
+    current_lag_seconds: Option<f64>,
+    current_lag_matches: Option<u64>,
     observed: u64,
     unknown: u64,
     cursor: u64,
@@ -403,6 +405,8 @@ impl LagReportState {
             max_lag_seconds: None,
             max_lag_matches: None,
             max_lag_at: None,
+            current_lag_seconds: None,
+            current_lag_matches: None,
             observed: 0,
             unknown: 0,
             cursor: 0,
@@ -411,6 +415,8 @@ impl LagReportState {
 
     fn observe(&mut self, lag_matches: Option<u64>, lag_seconds: Option<f64>, cursor: u64) {
         self.cursor = cursor;
+        self.current_lag_matches = lag_matches;
+        self.current_lag_seconds = lag_seconds;
         let (Some(matches), Some(seconds)) = (lag_matches, lag_seconds) else {
             self.unknown = self.unknown.saturating_add(1);
             return;
@@ -444,6 +450,14 @@ impl LagReportState {
             }
             None => message.push_str("Max time lag: unknown (no head sample in the window)\n"),
         }
+        match self.current_lag_seconds {
+            Some(seconds) => message.push_str(&format!(
+                "Current time lag: {} ({} matches)\n",
+                format_duration(seconds.round() as u64),
+                self.current_lag_matches.unwrap_or(0)
+            )),
+            None => message.push_str("Current time lag: unknown (no head sample at report time)\n"),
+        }
         message.push_str(&format!(
             "Samples: {} known, {} unknown\n",
             self.observed, self.unknown
@@ -457,6 +471,8 @@ impl LagReportState {
         self.max_lag_seconds = None;
         self.max_lag_matches = None;
         self.max_lag_at = None;
+        self.current_lag_seconds = None;
+        self.current_lag_matches = None;
         self.observed = 0;
         self.unknown = 0;
     }
@@ -1435,6 +1451,7 @@ mod tests {
 
         let message = state.message();
         assert!(message.contains("Max time lag: 12s (30 matches)"));
+        assert!(message.contains("Current time lag: 8s (20 matches)"));
         assert!(message.contains("Samples: 3 known, 0 unknown"));
         assert!(message.contains("Cursor: 150"));
 
@@ -1453,6 +1470,7 @@ mod tests {
 
         let message = state.message();
         assert!(message.contains("Max time lag: unknown"));
+        assert!(message.contains("Current time lag: unknown"));
         assert!(message.contains("Samples: 0 known, 1 unknown"));
     }
 
