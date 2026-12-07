@@ -187,12 +187,13 @@ Secrets can also be supplied through systemd credentials: if
 
 The collector can send its maximum observed lag to a Telegram user once a day.
 It records the highest `lag_seconds` and `lag_matches` seen since the previous
-report, then posts a message like:
+report, along with the most recent sample, then posts a message like:
 
 ```
 Truesight collector lag report
 Max time lag: 2m 14s (313 matches)
 Observed at: unix 1764512345
+Current time lag: 3s (12 matches)
 Samples: 288 known, 0 unknown
 Cursor: 123456789
 ```
