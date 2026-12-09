@@ -30,10 +30,15 @@ Steam Web API ──► collector ──► ClickHouse ──► ranker ──�
 The collector tracks the live stream with `GetMatchHistory` and adapts its
 request rate to Valve's rate limit.
 
-- Every 10 minutes it fetches the newest public match sequence and estimates:
+- Every 10 minutes it fetches the newest public match sequence and keeps a
+  rolling 30-day history of head samples:
   - `lag_matches = head_seq - cursor`
+  - `lag_seconds` is the wall-clock time since the head was at the current
+    cursor, interpolated from the head history. This is independent of the
+    day/night stream rate, unlike `lag_matches / current_rate`. If the cursor
+    predates the retained history (for example immediately after a restart), it
+    falls back to `lag_matches / average_stream_rate`.
   - the stream rate in matches/second from consecutive head samples
-  - `lag_seconds = lag_matches / stream_rate`
 - Between head refreshes the head sequence is extrapolated at the observed
   stream rate, up to a 30-minute limit. If the history stream returns repeated
   empty batches, the head is re-anchored at the cursor so a stale estimate does
@@ -186,8 +191,8 @@ Secrets can also be supplied through systemd credentials: if
 ### Daily lag reports
 
 The collector can send its maximum observed lag to a Telegram user once a day.
-It records the highest `lag_seconds` and `lag_matches` seen since the previous
-report, along with the most recent sample, then posts a message like:
+It records the highest true `lag_seconds` and `lag_matches` seen since the
+previous report, along with the most recent sample, then posts a message like:
 
 ```
 Truesight collector lag report

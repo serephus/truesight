@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use clickhouse::Row;
 use clickhouse::sql::Identifier;
 use serde::Deserialize;
+use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -20,6 +21,7 @@ struct StateValue {
 const HEAD_REFRESH: Duration = Duration::from_secs(600);
 const HEAD_EXTRAPOLATION_LIMIT: Duration = Duration::from_secs(30 * 60);
 const HEAD_RATE_SMOOTHING_SECS: f64 = 300.0;
+const HEAD_HISTORY_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(30);
 const RATE_LIMIT_RETRY: Duration = Duration::from_secs(10);
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(300);
@@ -198,11 +200,20 @@ impl RequestGate {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct HeadSample {
+    at: Instant,
+    seq: u64,
+}
+
 #[derive(Debug, Clone)]
 struct HeadState {
     seq: Option<u64>,
     rate_mps: f64,
     sampled_at: Option<Instant>,
+    /// Observed head positions, oldest first. Used to recover when the head
+    /// actually reached the current cursor, which is the true wall-clock lag.
+    history: VecDeque<HeadSample>,
 }
 
 impl HeadState {
@@ -211,6 +222,7 @@ impl HeadState {
             seq,
             rate_mps: DEFAULT_STREAM_RATE_MPS,
             sampled_at: None,
+            history: VecDeque::new(),
         }
     }
 
@@ -227,6 +239,7 @@ impl HeadState {
         }
         self.seq = Some(self.seq.map_or(head.seq, |previous| previous.max(head.seq)));
         self.sampled_at = Some(now);
+        self.remember(head.seq, now);
     }
 
     /// Extrapolate the head between refreshes so the lag estimate does not go
@@ -247,6 +260,10 @@ impl HeadState {
     /// returns repeated empty batches, which is stronger evidence than a stale
     /// extrapolated head.
     fn anchor(&mut self, seq: u64, now: Instant) {
+        // Drop any samples at or beyond the anchored sequence; they came from
+        // the stale extrapolation that just proved wrong.
+        self.history.retain(|sample| sample.seq < seq);
+        self.remember(seq, now);
         self.seq = Some(seq);
         self.sampled_at = Some(now);
     }
@@ -256,12 +273,69 @@ impl HeadState {
             .map(|seq| seq.saturating_sub(cursor))
     }
 
+    /// Wall-clock lag with no dependence on the current stream rate.
+    ///
+    /// When the cursor is covered by the observed head history, find when the
+    /// head was at that sequence and subtract from `now`. This stays stable
+    /// across the day/night change in stream rate. The rate-based estimate is
+    /// only used when the cursor predates the retained history (for example
+    /// immediately after a restart).
     fn lag_seconds(&self, cursor: u64, now: Instant) -> Option<f64> {
-        let lag = self.lag_matches(cursor, now)? as f64;
-        if self.rate_mps > 0.0 {
-            Some(lag / self.rate_mps)
-        } else {
-            None
+        if let Some(lag) = self.true_lag_seconds(cursor, now) {
+            return Some(lag);
+        }
+        let lag_matches = self.lag_matches(cursor, now)? as f64;
+        let rate = self.history_rate_mps().unwrap_or(self.rate_mps);
+        (rate > 0.0).then_some(lag_matches / rate)
+    }
+
+    fn true_lag_seconds(&self, cursor: u64, now: Instant) -> Option<f64> {
+        let first = self.history.front()?;
+        if cursor < first.seq {
+            return None;
+        }
+
+        let mut previous: Option<HeadSample> = None;
+        for sample in &self.history {
+            if sample.seq >= cursor {
+                let Some(previous) = previous else {
+                    // Cursor is exactly the oldest retained sample.
+                    return Some(now.saturating_duration_since(sample.at).as_secs_f64());
+                };
+                let span = sample.seq - previous.seq;
+                let offset = cursor - previous.seq;
+                let elapsed = sample.at.saturating_duration_since(previous.at);
+                let reached = previous.at + elapsed.mul_f64(offset as f64 / span as f64);
+                return Some(now.saturating_duration_since(reached).as_secs_f64());
+            }
+            previous = Some(*sample);
+        }
+        None
+    }
+
+    fn history_rate_mps(&self) -> Option<f64> {
+        let first = self.history.front()?;
+        let last = self.history.back()?;
+        if last.seq <= first.seq {
+            return None;
+        }
+        let elapsed = last.at.saturating_duration_since(first.at).as_secs_f64();
+        (elapsed > 0.0).then_some((last.seq - first.seq) as f64 / elapsed)
+    }
+
+    /// Keep only strictly advancing samples; a stale head response must not
+    /// make the history look like the stream moved backwards.
+    fn remember(&mut self, seq: u64, now: Instant) {
+        if self.history.back().is_some_and(|last| seq <= last.seq) {
+            return;
+        }
+        self.history.push_back(HeadSample { at: now, seq });
+        while self
+            .history
+            .front()
+            .is_some_and(|first| now.saturating_duration_since(first.at) > HEAD_HISTORY_RETENTION)
+        {
+            self.history.pop_front();
         }
     }
 
@@ -1302,6 +1376,126 @@ mod tests {
         let now = Instant::now();
         assert_eq!(head.lag_matches(100, now), None);
         assert_eq!(head.lag_seconds(100, now), None);
+    }
+
+    #[test]
+    fn true_lag_uses_head_history_instead_of_the_current_rate() {
+        let mut head = HeadState::new(Some(1_000));
+        let start = Instant::now();
+        head.update(
+            Head {
+                seq: 1_000,
+                start_time: 0,
+            },
+            start,
+        );
+        head.update(
+            Head {
+                seq: 1_600,
+                start_time: 0,
+            },
+            start + Duration::from_secs(600),
+        );
+        head.update(
+            Head {
+                seq: 2_200,
+                start_time: 0,
+            },
+            start + Duration::from_secs(1_200),
+        );
+
+        // The stream nearly stops. A rate-based estimate would inflate the lag
+        // because it would divide the backlog by this new, much lower rate.
+        let now = start + Duration::from_secs(7_200);
+        head.update(
+            Head {
+                seq: 2_300,
+                start_time: 0,
+            },
+            now,
+        );
+
+        let lag = head.lag_seconds(1_000, now).unwrap();
+        assert!((lag - 7_200.0).abs() < 1.0, "true lag was {lag}");
+    }
+
+    #[test]
+    fn true_lag_interpolates_between_head_samples() {
+        let mut head = HeadState::new(Some(1_000));
+        let start = Instant::now();
+        head.update(
+            Head {
+                seq: 1_000,
+                start_time: 0,
+            },
+            start,
+        );
+        head.update(
+            Head {
+                seq: 1_600,
+                start_time: 0,
+            },
+            start + Duration::from_secs(600),
+        );
+
+        // Sequence 1_300 was the head halfway through the 10-minute interval.
+        let now = start + Duration::from_secs(900);
+        let lag = head.lag_seconds(1_300, now).unwrap();
+        assert!((lag - 600.0).abs() < 1.0, "interpolated lag was {lag}");
+    }
+
+    #[test]
+    fn anchoring_removes_stale_head_history() {
+        let mut head = HeadState::new(Some(1_000));
+        let start = Instant::now();
+        head.update(
+            Head {
+                seq: 1_200,
+                start_time: 0,
+            },
+            start,
+        );
+        head.update(
+            Head {
+                seq: 1_400,
+                start_time: 0,
+            },
+            start + Duration::from_secs(600),
+        );
+
+        // The extrapolated head claimed 1_400 before the stream caught up.
+        let anchored = start + Duration::from_secs(1_200);
+        head.anchor(1_400, anchored);
+
+        let lag = head.lag_seconds(1_400, anchored).unwrap();
+        assert!(lag < 1.0, "anchored lag was {lag}");
+    }
+
+    #[test]
+    fn lag_seconds_falls_back_when_cursor_predates_history() {
+        let mut head = HeadState::new(Some(500));
+        let start = Instant::now();
+        head.update(
+            Head {
+                seq: 2_000,
+                start_time: 0,
+            },
+            start,
+        );
+        head.update(
+            Head {
+                seq: 3_000,
+                start_time: 0,
+            },
+            start + Duration::from_secs(600),
+        );
+
+        // The cursor is older than the retained history, so use the average
+        // observed rate as a fallback instead of the instantaneous rate.
+        let lag = head
+            .lag_seconds(1_000, start + Duration::from_secs(600))
+            .unwrap();
+        assert!((lag - 1_200.0).abs() < 1.0, "fallback lag was {lag}");
     }
 
     fn throttle(keys: &[usize]) -> Throttle {
