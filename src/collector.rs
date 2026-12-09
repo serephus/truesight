@@ -286,7 +286,7 @@ impl HeadState {
         }
         let lag_matches = self.lag_matches(cursor, now)? as f64;
         let rate = self.history_rate_mps().unwrap_or(self.rate_mps);
-        (rate > 0.0).then(|| lag_matches / rate)
+        (rate > 0.0).then_some(lag_matches / rate)
     }
 
     fn true_lag_seconds(&self, cursor: u64, now: Instant) -> Option<f64> {
@@ -320,7 +320,7 @@ impl HeadState {
             return None;
         }
         let elapsed = last.at.saturating_duration_since(first.at).as_secs_f64();
-        (elapsed > 0.0).then(|| (last.seq - first.seq) as f64 / elapsed)
+        (elapsed > 0.0).then_some((last.seq - first.seq) as f64 / elapsed)
     }
 
     /// Keep only strictly advancing samples; a stale head response must not
