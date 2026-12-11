@@ -2,6 +2,7 @@
   lib,
   pkgs,
   crate2nixTools,
+  rustBuild ? null,
   gitSha ? "unknown",
   buildDate ? "unknown",
 }:
@@ -23,7 +24,15 @@ let
   cargoNix = pkgs.callPackage (crate2nixTools.generatedCargoNix {
     name = "truesight";
     inherit src;
-  }) { };
+  }) (
+    lib.optionalAttrs (rustBuild != null) {
+      buildRustCrateForPkgs = pkgs':
+        pkgs'.buildRustCrate.override {
+          rustc = rustBuild;
+          cargo = rustBuild;
+        };
+    }
+  );
 in
 cargoNix.rootCrate.build.overrideAttrs (previous: {
   TRUESIGHT_GIT_SHA_OVERRIDE = gitSha;

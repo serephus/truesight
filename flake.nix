@@ -129,6 +129,8 @@
           imports = [ ./nix/module.nix ];
           _module.args.crate2nixTools = crate2nix.tools.${pkgs.stdenv.hostPlatform.system};
           _module.args.truesightBuild = buildInfo;
+          _module.args.truesightRustBuild =
+            (pkgs.extend (import rust-overlay)).rust-bin.stable.latest.minimal;
         };
     }
     // flake-utils.lib.eachDefaultSystem (
@@ -146,8 +148,10 @@
             "rust-analyzer"
           ];
         };
+        rustBuild = pkgs.rust-bin.stable.latest.minimal;
         truesight = pkgs.callPackage ./nix/package.nix {
           crate2nixTools = crate2nix.tools.${system};
+          inherit rustBuild;
           inherit (buildInfo) gitSha buildDate;
         };
       in

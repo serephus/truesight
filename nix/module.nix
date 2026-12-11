@@ -4,6 +4,7 @@
   pkgs,
   crate2nixTools ? null,
   truesightBuild ? { },
+  truesightRustBuild ? null,
   ...
 }:
 let
@@ -23,6 +24,7 @@ in
         else
           pkgs.callPackage ./package.nix {
             inherit crate2nixTools;
+            rustBuild = truesightRustBuild;
             gitSha = truesightBuild.gitSha or "unknown";
             buildDate = truesightBuild.buildDate or "unknown";
           };
