@@ -51,23 +51,28 @@ request rate to Valve's rate limit.
   (`stream_rate + lag / 2h`, divided by batch size), capped by the durable
   ceiling. A small backlog therefore does not automatically run at full speed.
 - When caught up, it slows to the observed stream rate divided by batch size.
-- A Steam request retries at most one additional key (2 attempts total).
-  `ThrottleTracker` records every key hit with the call ID, so per-key
-  history is retained. Retries from the same logical request still count as
-  **one** throttle call and are not treated as multiple independent global
-  events.
-- Only global or repeated 429 evidence from separate calls (429s across keys
-  over time, or all keys exhausted) halves the current rate.
+- The target is deliberately biased toward recovery: daily peaks may add a
+  temporary backlog, while valleys run above the stream rate to drain it. The
+  goal is a stable lag that does not grow day over day, not instantaneous zero
+  lag at the daily peak.
+- A Steam request tries each configured key at most once, up to three attempts,
+  rotating on 429/5xx/network failures. `ThrottleTracker` records every key hit
+  with the call ID, so per-key history is retained. Retries from the same
+  logical request still count as **one** throttle call and are not treated as
+  multiple independent global events.
+- A 429 is treated as global only when every configured key has been
+  throttled or exhausted within 5 minutes across at least two calls. Isolated
+  hits on a single weak key stay per-key: that key cools down while the others
+  keep the collector running. After a global cut, fresh all-key evidence is
+  required, and at most one cut happens per minute.
 - The durable ceiling is lowered only when the collector was actually running
-  near it (>= 85% of the cap). A 429 while caught up or running slowly halves
-  the current rate but leaves the sustainable ceiling intact.
-- The cap falls to 80% of the rate that triggered a global limit.
-- After the cooldown, while still behind, the current rate probes upward by 5%
+  near it (>= 85% of the cap). A global limit reduces the current rate to 75%
+  and lowers the cap to 90% of the rate that triggered it.
+- After the cooldown, while still behind, the current rate probes upward by 10%
   per successful batch toward the lag-aware target, but only up to the durable
   ceiling.
-- After 5 minutes with no global 429, the durable ceiling recovers by 2% every
-  60 seconds up to 90% of the rate that last triggered a global limit, then by
-  2% every 120 seconds above that, bounded by the interval-derived maximum.
+- After 60 seconds with no global 429, the durable ceiling recovers by 5% every
+  60 seconds, bounded by the interval-derived maximum.
 - If no global 429 has occurred, the ceiling is the interval-derived maximum.
 - It never issues requests faster than the current ceiling, and all Steam
   requests (head + history) share the same gate.

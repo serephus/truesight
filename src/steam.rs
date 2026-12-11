@@ -10,7 +10,7 @@ use tracing::debug;
 const HISTORY_PATH: &str = "/IDOTA2Match_570/GetMatchHistoryBySequenceNum/v1/";
 const LATEST_PATH: &str = "/IDOTA2Match_570/GetMatchHistory/v1/";
 const HEROES_PATH: &str = "/IEconDOTA2_570/GetHeroes/v1/";
-const MAX_ATTEMPTS: usize = 2;
+const MAX_ATTEMPTS: usize = 3;
 const TRANSIENT_KEY_COOLDOWN: Duration = Duration::from_secs(2);
 const AUTH_KEY_COOLDOWN: Duration = Duration::from_secs(3600);
 
@@ -30,8 +30,9 @@ pub struct Head {
 /// Rate-limit evidence collected while serving one Steam call.
 ///
 /// A single key returning 429 while another key completes the call is per-key
-/// evidence and must not throttle the whole collector. Repeated 429s across
-/// keys are a much stronger signal of a global limit.
+/// evidence. A global limit is only inferred when every configured key is
+/// throttled (or the whole pool is exhausted), so one weak key does not slow
+/// the collector down.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Throttle {
     events: u32,
@@ -175,7 +176,7 @@ impl SteamClient {
 
     async fn get_json(&self, path: &str, params: &[(&str, String)]) -> (Result<Value>, Throttle) {
         let url = format!("{}{}", self.base_url, path);
-        let max_attempts = MAX_ATTEMPTS;
+        let max_attempts = MAX_ATTEMPTS.min(self.key_count()).max(1);
         let mut last_error = None;
         let mut throttle = Throttle::default();
 
@@ -183,6 +184,12 @@ impl SteamClient {
             let (index, key) = match self.pick_key() {
                 Ok(key) => key,
                 Err(error) => {
+                    // Every key is cooling down. Record the whole pool so the
+                    // collector can recognize this as a global limit instead of
+                    // retrying the same exhausted state.
+                    for key in 0..self.key_count() {
+                        throttle.record(key);
+                    }
                     last_error = Some(error);
                     break;
                 }
