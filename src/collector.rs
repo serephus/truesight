@@ -25,13 +25,13 @@ const HEAD_HISTORY_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(30);
 const RATE_LIMIT_RETRY: Duration = Duration::from_secs(10);
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(300);
-const RATE_PROBE_FACTOR: f64 = 1.05;
-const RATE_LIMIT_SAFE_FRACTION: f64 = 0.80;
-const RATE_CAP_RECOVERY_DELAY: Duration = Duration::from_secs(300);
-const RATE_CAP_RECOVERY_FAST_PERIOD: Duration = Duration::from_secs(60);
-const RATE_CAP_RECOVERY_SLOW_PERIOD: Duration = Duration::from_secs(120);
-const RATE_CAP_RECOVERY_FACTOR: f64 = 1.02;
-const RATE_CAP_RECOVERY_FAST_FRACTION: f64 = 0.90;
+const GLOBAL_LIMIT_COOLDOWN: Duration = Duration::from_secs(60);
+const RATE_PROBE_FACTOR: f64 = 1.10;
+const RATE_LIMIT_RATE_FACTOR: f64 = 0.75;
+const RATE_LIMIT_SAFE_FRACTION: f64 = 0.90;
+const RATE_CAP_RECOVERY_DELAY: Duration = Duration::from_secs(60);
+const RATE_CAP_RECOVERY_PERIOD: Duration = Duration::from_secs(60);
+const RATE_CAP_RECOVERY_FACTOR: f64 = 1.05;
 const CATCH_UP_HORIZON: Duration = Duration::from_secs(2 * 60 * 60);
 const MIN_ERROR_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_ERROR_BACKOFF: Duration = Duration::from_secs(30);
@@ -40,10 +40,12 @@ const LAG_REPORT_RETRY: Duration = Duration::from_secs(600);
 
 /// Discovers a request-rate ceiling that does not trigger Valve 429s.
 ///
-/// The rate is in requests per second. Global 429 evidence halves the current
-/// rate and lowers a durable cap; while behind and outside the cooldown the
-/// rate probes upward toward a lag-aware target. The interval safety clamps
-/// define the absolute floor/ceiling.
+/// The rate is in requests per second. Global 429 evidence gently reduces the
+/// current rate and durable cap; while behind and outside the cooldown the rate
+/// probes upward toward a lag-aware target. The cap also recovers quickly after
+/// a quiet minute, so occasional global throttle events do not permanently
+/// depress throughput. The interval safety clamps define the absolute
+/// floor/ceiling.
 #[derive(Debug, Clone)]
 struct RateGovernor {
     rate: f64,
@@ -51,7 +53,6 @@ struct RateGovernor {
     max_rate: f64,
     absolute_max_rate: f64,
     last_rate_limit: Option<Instant>,
-    last_throttled_rate: Option<f64>,
     last_cap_recovery: Option<Instant>,
 }
 
@@ -66,7 +67,6 @@ impl RateGovernor {
             max_rate,
             absolute_max_rate: max_rate,
             last_rate_limit: None,
-            last_throttled_rate: None,
             last_cap_recovery: None,
         }
     }
@@ -79,19 +79,20 @@ impl RateGovernor {
         self.max_rate
     }
 
-    /// Only call this on global/repeated 429 evidence. A single per-key 429 is
-    /// handled by the key pool and must not slow every other key down.
+    /// Only call this on global 429 evidence. A single per-key 429 is handled
+    /// by the key pool and must not slow every other key down.
     fn on_rate_limit(&mut self, now: Instant) {
         // A 429 while running well below the cap is usually bursty retries or
         // a per-key quota, not evidence that the sustainable ceiling is low.
         // Only cut the durable cap when we were actually using it.
         let at_cap = self.rate >= self.max_rate * 0.85;
         if at_cap {
-            self.last_throttled_rate = Some(self.rate);
             let cap = (self.rate * RATE_LIMIT_SAFE_FRACTION).max(self.min_rate);
             self.max_rate = self.max_rate.min(cap);
         }
-        self.rate = (self.rate * 0.5).max(self.min_rate).min(self.max_rate);
+        self.rate = (self.rate * RATE_LIMIT_RATE_FACTOR)
+            .max(self.min_rate)
+            .min(self.max_rate);
         self.last_rate_limit = Some(now);
         self.last_cap_recovery = Some(now);
     }
@@ -138,22 +139,12 @@ impl RateGovernor {
             return;
         }
 
-        // Recover quickly up to 90% of the rate that last triggered a global
-        // limit, then slowly probe beyond it.
-        let fast_ceiling = self
-            .last_throttled_rate
-            .map(|rate| rate * RATE_CAP_RECOVERY_FAST_FRACTION);
-        let period = if fast_ceiling
-            .map(|ceiling| self.max_rate < ceiling)
-            .unwrap_or(false)
-        {
-            RATE_CAP_RECOVERY_FAST_PERIOD
-        } else {
-            RATE_CAP_RECOVERY_SLOW_PERIOD
-        };
+        // Recover 5% per quiet minute, all the way back to the interval-derived
+        // maximum. The stricter global-429 classification below keeps this from
+        // turning a sustained limit into a 429 storm.
         if self
             .last_cap_recovery
-            .map(|last| now.saturating_duration_since(last) >= period)
+            .map(|last| now.saturating_duration_since(last) >= RATE_CAP_RECOVERY_PERIOD)
             .unwrap_or(true)
         {
             self.max_rate = (self.max_rate * RATE_CAP_RECOVERY_FACTOR).min(self.absolute_max_rate);
@@ -364,8 +355,9 @@ impl ThrottleTracker {
     }
 
     /// A single logical call is one piece of evidence, even if its internal
-    /// retries happen to hit multiple keys. Global evidence requires repeated
-    /// calls across the window, not bursty retries inside one call.
+    /// retries happen to hit multiple keys. Global evidence requires every
+    /// configured key to be throttled within the window across repeated calls.
+    /// Isolated hits on one weak key stay per-key and are handled by the pool.
     fn observe(&mut self, throttle: &Throttle, now: Instant) -> bool {
         if !throttle.is_limited() {
             return false;
@@ -378,21 +370,26 @@ impl ThrottleTracker {
         self.hits
             .retain(|(at, _, _)| now.saturating_duration_since(*at) <= RATE_LIMIT_WINDOW);
 
-        let mut calls: Vec<u64> = self.hits.iter().map(|(_, call, _)| *call).collect();
+        let evidence: Vec<(Instant, u64, usize)> = self
+            .hits
+            .iter()
+            .filter(|(at, _, _)| self.last_global_limit.is_none_or(|last| *at > last))
+            .copied()
+            .collect();
+        let mut calls: Vec<u64> = evidence.iter().map(|(_, call, _)| *call).collect();
         calls.sort_unstable();
         calls.dedup();
-        let mut keys: Vec<usize> = self.hits.iter().map(|(_, _, key)| *key).collect();
+        let mut keys: Vec<usize> = evidence.iter().map(|(_, _, key)| *key).collect();
         keys.sort_unstable();
         keys.dedup();
 
-        let repeated = calls.len() >= 2 && keys.len() >= 2;
         let all_keys = calls.len() >= 2 && self.key_count > 0 && keys.len() >= self.key_count;
         let allowed = self
             .last_global_limit
-            .map(|last| now.saturating_duration_since(last) >= RATE_LIMIT_WINDOW)
+            .map(|last| now.saturating_duration_since(last) >= GLOBAL_LIMIT_COOLDOWN)
             .unwrap_or(true);
 
-        if (all_keys || repeated) && allowed {
+        if all_keys && allowed {
             self.last_global_limit = Some(now);
             true
         } else {
@@ -1163,10 +1160,28 @@ mod tests {
     }
 
     #[test]
-    fn rate_limit_halves_the_rate() {
+    fn rate_limit_reduces_the_rate() {
         let mut governor = governor();
         governor.on_rate_limit(Instant::now());
-        assert!((governor.rate() - 0.1).abs() < 1e-9);
+        assert!((governor.rate() - 0.15).abs() < 1e-9);
+    }
+
+    #[test]
+    fn global_limit_reduces_rate_and_cap_gently() {
+        let mut governor = at_cap_governor();
+        governor.on_rate_limit(Instant::now());
+        assert!((governor.rate() - 0.5 * RATE_LIMIT_RATE_FACTOR).abs() < 1e-9);
+        assert!((governor.rate_cap() - 0.5 * RATE_LIMIT_SAFE_FRACTION).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rate_probes_by_ten_percent_per_successful_batch() {
+        let mut governor = governor();
+        let now = Instant::now();
+        governor.on_success(true, 0.5, now);
+        assert!((governor.rate() - 0.22).abs() < 1e-9);
+        governor.on_success(true, 0.5, now);
+        assert!((governor.rate() - 0.242).abs() < 1e-9);
     }
 
     #[test]
@@ -1207,22 +1222,20 @@ mod tests {
     }
 
     #[test]
-    fn cap_recovery_is_faster_below_the_last_throttled_rate() {
+    fn cap_recovers_by_five_percent_per_quiet_minute() {
         let mut governor = at_cap_governor();
         let now = Instant::now();
         governor.on_rate_limit(now);
         let cap = governor.rate_cap();
-        let fast_until = 0.5 * RATE_CAP_RECOVERY_FAST_FRACTION;
         governor.on_success(false, 0.0, now + RATE_CAP_RECOVERY_DELAY);
         let after_first = governor.rate_cap();
+        assert!((after_first - cap * RATE_CAP_RECOVERY_FACTOR).abs() < 1e-9);
         governor.on_success(
             false,
             0.0,
-            now + RATE_CAP_RECOVERY_DELAY + RATE_CAP_RECOVERY_FAST_PERIOD,
+            now + RATE_CAP_RECOVERY_DELAY + RATE_CAP_RECOVERY_PERIOD,
         );
         assert!(governor.rate_cap() > after_first);
-        assert!(governor.rate_cap() < fast_until);
-        assert!(after_first > cap);
     }
 
     #[test]
@@ -1234,7 +1247,7 @@ mod tests {
             governor.on_success(
                 false,
                 0.0,
-                now + RATE_CAP_RECOVERY_DELAY + RATE_CAP_RECOVERY_FAST_PERIOD * index,
+                now + RATE_CAP_RECOVERY_DELAY + RATE_CAP_RECOVERY_PERIOD * index,
             );
         }
         assert!((governor.rate_cap() - 0.5).abs() < 1e-9);
@@ -1246,13 +1259,13 @@ mod tests {
         let now = Instant::now();
         governor.on_rate_limit(now);
         governor.on_success(true, 0.5, now + Duration::from_secs(1));
-        assert!((governor.rate() - 0.1).abs() < 1e-9);
+        assert!((governor.rate() - 0.15).abs() < 1e-9);
         governor.on_success(
             true,
             0.5,
             now + RATE_LIMIT_COOLDOWN + Duration::from_secs(1),
         );
-        assert!(governor.rate() > 0.1);
+        assert!(governor.rate() > 0.15);
     }
 
     #[test]
@@ -1525,11 +1538,12 @@ mod tests {
     }
 
     #[test]
-    fn repeated_throttle_across_keys_is_global_evidence() {
+    fn partial_key_throttle_is_not_global_evidence() {
         let mut tracker = ThrottleTracker::new(3);
         let now = Instant::now();
         assert!(!tracker.observe(&throttle(&[0]), now));
-        assert!(tracker.observe(&throttle(&[1]), now + Duration::from_secs(30)));
+        assert!(!tracker.observe(&throttle(&[1]), now + Duration::from_secs(30)));
+        assert!(tracker.observe(&throttle(&[2]), now + Duration::from_secs(60)));
     }
 
     #[test]
@@ -1540,16 +1554,19 @@ mod tests {
     }
 
     #[test]
-    fn global_evidence_does_not_retrigger_inside_the_window() {
+    fn global_evidence_needs_fresh_hits_after_a_cut() {
         let mut tracker = ThrottleTracker::new(2);
         let now = Instant::now();
         assert!(!tracker.observe(&throttle(&[0]), now));
         assert!(tracker.observe(&throttle(&[1]), now + Duration::from_secs(30)));
-        assert!(!tracker.observe(&throttle(&[0, 1]), now + Duration::from_secs(60)));
-        assert!(tracker.observe(
-            &throttle(&[0, 1]),
-            now + Duration::from_secs(31) + RATE_LIMIT_WINDOW
-        ));
+
+        // Still inside the global-limit cooldown.
+        assert!(!tracker.observe(&throttle(&[0]), now + Duration::from_secs(45)));
+
+        // After the cooldown, hits from before the cut are ignored. One fresh
+        // key hit is not enough; the second key must be hit again.
+        assert!(!tracker.observe(&throttle(&[0]), now + Duration::from_secs(90)));
+        assert!(tracker.observe(&throttle(&[1]), now + Duration::from_secs(91)));
     }
 
     #[test]
@@ -1597,7 +1614,7 @@ mod tests {
         let before_cap = governor.rate_cap();
         let before_next = gate.next;
         let global = assess_throttle(
-            &throttle(&[1]),
+            &throttle(&[1, 2]),
             false,
             &mut tracker,
             &mut governor,
