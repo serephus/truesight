@@ -96,7 +96,7 @@ mod tests {
     #[tokio::test]
     async fn failed_send_reports_the_transport_cause_without_the_token() {
         // The binary installs this at startup; tests build clients directly.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_ring_crypto_provider();
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
