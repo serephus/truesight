@@ -10,6 +10,7 @@ mod rating;
 mod redact;
 mod steam;
 mod telegram;
+mod tls;
 mod web;
 
 use anyhow::{Context, Result, bail};
@@ -40,10 +41,7 @@ async fn main() -> Result<()> {
     );
     init_tracing(&cfg.log, redactor);
 
-    if rustls::crypto::ring::default_provider()
-        .install_default()
-        .is_err()
-    {
+    if !tls::install_ring_crypto_provider() {
         warn!("rustls crypto provider was already installed");
     }
 
