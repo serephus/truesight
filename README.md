@@ -213,6 +213,9 @@ Cursor: 123456789
 
 The head history is restored from `collector_state` on startup, so a normal
 restart no longer produces a misleading maximum from the rate-based fallback.
+If the cursor still predates the retained history (for example on the first run
+after upgrading from an older build), the report says **unknown** instead of
+inventing a rate-based value.
 
 Enable it with `TRUESIGHT_LAG_REPORT_ENABLED=true` and configure
 `TRUESIGHT_TELEGRAM_BOT_TOKEN` plus `TRUESIGHT_TELEGRAM_CHAT_ID`. Failed sends
