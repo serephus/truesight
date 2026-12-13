@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use clickhouse::Row;
 use clickhouse::sql::Identifier;
 use serde::Deserialize;
+use serde::Serialize;
 use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
@@ -22,6 +23,7 @@ const HEAD_REFRESH: Duration = Duration::from_secs(600);
 const HEAD_EXTRAPOLATION_LIMIT: Duration = Duration::from_secs(30 * 60);
 const HEAD_RATE_SMOOTHING_SECS: f64 = 300.0;
 const HEAD_HISTORY_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const HEAD_SAMPLES_KEY: &str = "head_samples";
 const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(30);
 const RATE_LIMIT_RETRY: Duration = Duration::from_secs(10);
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(300);
@@ -191,9 +193,9 @@ impl RequestGate {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct HeadSample {
-    at: Instant,
+    at_ms: u64,
     seq: u64,
 }
 
@@ -217,7 +219,7 @@ impl HeadState {
         }
     }
 
-    fn update(&mut self, head: Head, now: Instant) {
+    fn update(&mut self, head: Head, now: Instant, now_ms: u64) {
         if let Some(previous_seq) = self.seq
             && let Some(previous_at) = self.sampled_at
         {
@@ -230,7 +232,7 @@ impl HeadState {
         }
         self.seq = Some(self.seq.map_or(head.seq, |previous| previous.max(head.seq)));
         self.sampled_at = Some(now);
-        self.remember(head.seq, now);
+        self.remember(head.seq, now_ms);
     }
 
     /// Extrapolate the head between refreshes so the lag estimate does not go
@@ -250,11 +252,11 @@ impl HeadState {
     /// Snap the head to a known-good sequence. Used when the history stream
     /// returns repeated empty batches, which is stronger evidence than a stale
     /// extrapolated head.
-    fn anchor(&mut self, seq: u64, now: Instant) {
+    fn anchor(&mut self, seq: u64, now: Instant, now_ms: u64) {
         // Drop any samples at or beyond the anchored sequence; they came from
         // the stale extrapolation that just proved wrong.
         self.history.retain(|sample| sample.seq < seq);
-        self.remember(seq, now);
+        self.remember(seq, now_ms);
         self.seq = Some(seq);
         self.sampled_at = Some(now);
     }
@@ -271,8 +273,8 @@ impl HeadState {
     /// across the day/night change in stream rate. The rate-based estimate is
     /// only used when the cursor predates the retained history (for example
     /// immediately after a restart).
-    fn lag_seconds(&self, cursor: u64, now: Instant) -> Option<f64> {
-        if let Some(lag) = self.true_lag_seconds(cursor, now) {
+    fn lag_seconds(&self, cursor: u64, now: Instant, now_ms: u64) -> Option<f64> {
+        if let Some(lag) = self.true_lag_seconds(cursor, now_ms) {
             return Some(lag);
         }
         let lag_matches = self.lag_matches(cursor, now)? as f64;
@@ -280,7 +282,7 @@ impl HeadState {
         (rate > 0.0).then_some(lag_matches / rate)
     }
 
-    fn true_lag_seconds(&self, cursor: u64, now: Instant) -> Option<f64> {
+    fn true_lag_seconds(&self, cursor: u64, now_ms: u64) -> Option<f64> {
         let first = self.history.front()?;
         if cursor < first.seq {
             return None;
@@ -291,13 +293,14 @@ impl HeadState {
             if sample.seq >= cursor {
                 let Some(previous) = previous else {
                     // Cursor is exactly the oldest retained sample.
-                    return Some(now.saturating_duration_since(sample.at).as_secs_f64());
+                    return Some(now_ms.saturating_sub(sample.at_ms) as f64 / 1000.0);
                 };
                 let span = sample.seq - previous.seq;
                 let offset = cursor - previous.seq;
-                let elapsed = sample.at.saturating_duration_since(previous.at);
-                let reached = previous.at + elapsed.mul_f64(offset as f64 / span as f64);
-                return Some(now.saturating_duration_since(reached).as_secs_f64());
+                let elapsed_ms = sample.at_ms.saturating_sub(previous.at_ms);
+                let reached_ms =
+                    previous.at_ms as f64 + elapsed_ms as f64 * (offset as f64 / span as f64);
+                return Some((now_ms as f64 - reached_ms).max(0.0) / 1000.0);
             }
             previous = Some(*sample);
         }
@@ -310,23 +313,49 @@ impl HeadState {
         if last.seq <= first.seq {
             return None;
         }
-        let elapsed = last.at.saturating_duration_since(first.at).as_secs_f64();
+        let elapsed = last.at_ms.saturating_sub(first.at_ms) as f64 / 1000.0;
         (elapsed > 0.0).then_some((last.seq - first.seq) as f64 / elapsed)
     }
 
     /// Keep only strictly advancing samples; a stale head response must not
     /// make the history look like the stream moved backwards.
-    fn remember(&mut self, seq: u64, now: Instant) {
+    fn remember(&mut self, seq: u64, now_ms: u64) {
         if self.history.back().is_some_and(|last| seq <= last.seq) {
             return;
         }
-        self.history.push_back(HeadSample { at: now, seq });
+        self.history.push_back(HeadSample { at_ms: now_ms, seq });
+        let retention_ms = HEAD_HISTORY_RETENTION.as_millis() as u64;
         while self
             .history
             .front()
-            .is_some_and(|first| now.saturating_duration_since(first.at) > HEAD_HISTORY_RETENTION)
+            .is_some_and(|first| now_ms.saturating_sub(first.at_ms) > retention_ms)
         {
             self.history.pop_front();
+        }
+    }
+
+    fn snapshot(&self) -> Vec<HeadSample> {
+        self.history.iter().copied().collect()
+    }
+
+    /// Restore persisted samples after a restart so the lag calculation can use
+    /// wall-clock head history immediately instead of falling back to a
+    /// rate-based estimate.
+    fn restore(&mut self, mut rows: Vec<HeadSample>, now_ms: u64) {
+        rows.sort_by_key(|row| row.at_ms);
+        self.history.clear();
+        let retention_ms = HEAD_HISTORY_RETENTION.as_millis() as u64;
+        for row in rows {
+            if row.at_ms > now_ms {
+                continue;
+            }
+            if now_ms - row.at_ms > retention_ms {
+                continue;
+            }
+            if self.history.back().is_some_and(|last| row.seq <= last.seq) {
+                continue;
+            }
+            self.history.push_back(row);
         }
     }
 
@@ -608,6 +637,17 @@ pub async fn run(
     );
     let mut gate = RequestGate::new(governor.rate());
     let mut head = HeadState::new(Some(cursor));
+    let restored = load_head_history(&ch).await;
+    let now_ms = now_millis();
+    let restored_samples = restored.len();
+    head.restore(restored, now_ms);
+    if restored_samples > 0 {
+        info!(
+            loaded = restored_samples,
+            kept = head.history.len(),
+            "restored collector head history"
+        );
+    }
     let mut last_head_refresh: Option<Instant> = None;
     let mut consecutive_errors = 0u32;
     let mut consecutive_empty = 0u32;
@@ -671,7 +711,8 @@ pub async fn run(
             }
             match response.result {
                 Ok(update) => {
-                    head.update(update, now);
+                    head.update(update, now, now_millis());
+                    persist_head_history(&ch, &head).await;
                     consecutive_empty = 0;
                     debug!(
                         head_seq = update.seq,
@@ -697,7 +738,7 @@ pub async fn run(
 
         let now = Instant::now();
         let lag_matches = head.lag_matches(cursor, now);
-        let lag_seconds = head.lag_seconds(cursor, now);
+        let lag_seconds = head.lag_seconds(cursor, now, now_millis());
         if let Some((telegram, state)) = lag_reporter.as_mut() {
             state.observe(lag_matches, lag_seconds, cursor);
             if state.is_due(now) {
@@ -763,7 +804,8 @@ pub async fn run(
                     // head and stop polling at catch-up speed.
                     consecutive_empty = consecutive_empty.saturating_add(1);
                     if consecutive_empty >= 2 {
-                        head.anchor(cursor, now);
+                        head.anchor(cursor, now, now_millis());
+                        persist_head_history(&ch, &head).await;
                         consecutive_empty = 0;
                         behind = false;
                         target_rate = governor.target_rate(head.rate_mps(), 0, cfg.batch_size);
@@ -856,7 +898,7 @@ pub async fn run(
                     mpm = effective_rate * cfg.batch_size as f64 * 60.0,
                     ceiling_mpm = governor.mpm(cfg.batch_size),
                     lag_matches = lag_after.unwrap_or(0),
-                    lag_secs = head.lag_seconds(cursor, now).unwrap_or(0.0),
+                    lag_secs = head.lag_seconds(cursor, now, now_millis()).unwrap_or(0.0),
                     behind = behind_after,
                     limited,
                     global,
@@ -1078,6 +1120,70 @@ pub async fn reparse_then_wait(ch: &ClickHouse, ct: &CancellationToken) -> Resul
     Ok(())
 }
 
+async fn load_head_history(ch: &ClickHouse) -> Vec<HeadSample> {
+    let rows: Result<Vec<StateValue>> = ch
+        .query_with(
+            "SELECT value FROM ? WHERE key = ? ORDER BY updated_at DESC LIMIT 1",
+            |query| {
+                query
+                    .bind(Identifier(&ch.table("collector_state")))
+                    .bind(HEAD_SAMPLES_KEY)
+            },
+        )
+        .await;
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => {
+            warn!(
+                error = %format!("{error:#}"),
+                "failed to load collector head history; lag will use the rate fallback until enough samples are collected"
+            );
+            return Vec::new();
+        }
+    };
+    let Some(row) = rows.into_iter().next() else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<Vec<HeadSample>>(&row.value) {
+        Ok(samples) => samples,
+        Err(error) => {
+            warn!(
+                error = %format!("{error:#}"),
+                "failed to parse persisted collector head history"
+            );
+            Vec::new()
+        }
+    }
+}
+
+async fn persist_head_history(ch: &ClickHouse, head: &HeadState) {
+    let samples = head.snapshot();
+    if samples.is_empty() {
+        return;
+    }
+    let value = match serde_json::to_string(&samples) {
+        Ok(value) => value,
+        Err(error) => {
+            warn!(
+                error = %format!("{error:#}"),
+                "failed to serialize collector head history"
+            );
+            return;
+        }
+    };
+    let row = StateRow {
+        key: HEAD_SAMPLES_KEY.into(),
+        value,
+        updated_at: now_millis(),
+    };
+    if let Err(error) = ch.insert("collector_state", &[row], None).await {
+        warn!(
+            error = %format!("{error:#}"),
+            "failed to save collector head history"
+        );
+    }
+}
+
 async fn load_cursor(ch: &ClickHouse) -> Result<Option<u64>> {
     let rows: Vec<StateValue> = ch
         .query_with(
@@ -1142,6 +1248,12 @@ mod tests {
             Duration::from_secs(2),
             Duration::from_secs(30),
         )
+    }
+
+    const TEST_EPOCH_MS: u64 = 1_800_000_000_000;
+
+    fn test_ms(origin: Instant, at: Instant) -> u64 {
+        TEST_EPOCH_MS + at.saturating_duration_since(origin).as_millis() as u64
     }
 
     fn at_cap_governor() -> RateGovernor {
@@ -1323,6 +1435,7 @@ mod tests {
                 start_time: 1_800_000_000,
             },
             now,
+            test_ms(now, now),
         );
         assert_eq!(head.lag_matches(500, now), Some(1100));
 
@@ -1333,10 +1446,11 @@ mod tests {
                 start_time: 1_800_000_100,
             },
             later,
+            test_ms(now, later),
         );
         assert_eq!(head.lag_matches(500, later), Some(1700));
         assert!(head.rate_mps() > 0.0);
-        assert!(head.lag_seconds(500, later).unwrap() > 0.0);
+        assert!(head.lag_seconds(500, later, test_ms(now, later)).unwrap() > 0.0);
     }
 
     #[test]
@@ -1349,17 +1463,18 @@ mod tests {
                 start_time: 1_800_000_000,
             },
             now,
+            test_ms(now, now),
         );
+        let later = now + Duration::from_secs(60);
         head.update(
             Head {
                 seq: 2200,
                 start_time: 1_800_000_100,
             },
-            now + Duration::from_secs(60),
+            later,
+            test_ms(now, later),
         );
-        let fresh = head
-            .lag_matches(500, now + Duration::from_secs(60))
-            .unwrap();
+        let fresh = head.lag_matches(500, later).unwrap();
         let later = head
             .lag_matches(500, now + Duration::from_secs(120))
             .unwrap();
@@ -1376,6 +1491,7 @@ mod tests {
                 start_time: 1_800_000_000,
             },
             now,
+            test_ms(now, now),
         );
         assert_eq!(
             head.lag_matches(500, now + HEAD_EXTRAPOLATION_LIMIT + Duration::from_secs(1)),
@@ -1388,7 +1504,7 @@ mod tests {
         let head = HeadState::new(None);
         let now = Instant::now();
         assert_eq!(head.lag_matches(100, now), None);
-        assert_eq!(head.lag_seconds(100, now), None);
+        assert_eq!(head.lag_seconds(100, now, TEST_EPOCH_MS), None);
     }
 
     #[test]
@@ -1401,20 +1517,25 @@ mod tests {
                 start_time: 0,
             },
             start,
+            test_ms(start, start),
         );
+        let at_600 = start + Duration::from_secs(600);
         head.update(
             Head {
                 seq: 1_600,
                 start_time: 0,
             },
-            start + Duration::from_secs(600),
+            at_600,
+            test_ms(start, at_600),
         );
+        let at_1200 = start + Duration::from_secs(1_200);
         head.update(
             Head {
                 seq: 2_200,
                 start_time: 0,
             },
-            start + Duration::from_secs(1_200),
+            at_1200,
+            test_ms(start, at_1200),
         );
 
         // The stream nearly stops. A rate-based estimate would inflate the lag
@@ -1426,9 +1547,10 @@ mod tests {
                 start_time: 0,
             },
             now,
+            test_ms(start, now),
         );
 
-        let lag = head.lag_seconds(1_000, now).unwrap();
+        let lag = head.lag_seconds(1_000, now, test_ms(start, now)).unwrap();
         assert!((lag - 7_200.0).abs() < 1.0, "true lag was {lag}");
     }
 
@@ -1442,18 +1564,21 @@ mod tests {
                 start_time: 0,
             },
             start,
+            test_ms(start, start),
         );
+        let at_600 = start + Duration::from_secs(600);
         head.update(
             Head {
                 seq: 1_600,
                 start_time: 0,
             },
-            start + Duration::from_secs(600),
+            at_600,
+            test_ms(start, at_600),
         );
 
         // Sequence 1_300 was the head halfway through the 10-minute interval.
         let now = start + Duration::from_secs(900);
-        let lag = head.lag_seconds(1_300, now).unwrap();
+        let lag = head.lag_seconds(1_300, now, test_ms(start, now)).unwrap();
         assert!((lag - 600.0).abs() < 1.0, "interpolated lag was {lag}");
     }
 
@@ -1467,20 +1592,25 @@ mod tests {
                 start_time: 0,
             },
             start,
+            test_ms(start, start),
         );
+        let at_600 = start + Duration::from_secs(600);
         head.update(
             Head {
                 seq: 1_400,
                 start_time: 0,
             },
-            start + Duration::from_secs(600),
+            at_600,
+            test_ms(start, at_600),
         );
 
         // The extrapolated head claimed 1_400 before the stream caught up.
         let anchored = start + Duration::from_secs(1_200);
-        head.anchor(1_400, anchored);
+        head.anchor(1_400, anchored, test_ms(start, anchored));
 
-        let lag = head.lag_seconds(1_400, anchored).unwrap();
+        let lag = head
+            .lag_seconds(1_400, anchored, test_ms(start, anchored))
+            .unwrap();
         assert!(lag < 1.0, "anchored lag was {lag}");
     }
 
@@ -1494,21 +1624,119 @@ mod tests {
                 start_time: 0,
             },
             start,
+            test_ms(start, start),
         );
+        let at_600 = start + Duration::from_secs(600);
         head.update(
             Head {
                 seq: 3_000,
                 start_time: 0,
             },
-            start + Duration::from_secs(600),
+            at_600,
+            test_ms(start, at_600),
         );
 
         // The cursor is older than the retained history, so use the average
         // observed rate as a fallback instead of the instantaneous rate.
         let lag = head
-            .lag_seconds(1_000, start + Duration::from_secs(600))
+            .lag_seconds(1_000, at_600, test_ms(start, at_600))
             .unwrap();
         assert!((lag - 1_200.0).abs() < 1.0, "fallback lag was {lag}");
+    }
+
+    #[test]
+    fn persisted_head_history_restores_true_lag() {
+        let mut head = HeadState::new(Some(1_000));
+        let start = Instant::now();
+        head.update(
+            Head {
+                seq: 1_000,
+                start_time: 0,
+            },
+            start,
+            test_ms(start, start),
+        );
+        let at_600 = start + Duration::from_secs(600);
+        head.update(
+            Head {
+                seq: 1_600,
+                start_time: 0,
+            },
+            at_600,
+            test_ms(start, at_600),
+        );
+        let at_1200 = start + Duration::from_secs(1_200);
+        head.update(
+            Head {
+                seq: 2_200,
+                start_time: 0,
+            },
+            at_1200,
+            test_ms(start, at_1200),
+        );
+
+        let now = start + Duration::from_secs(1_800);
+        let now_ms = test_ms(start, now);
+        let rows = head.snapshot();
+
+        let mut restored = HeadState::new(Some(1_000));
+        restored.restore(rows, now_ms);
+        let lag = restored.lag_seconds(1_000, now, now_ms).unwrap();
+        assert!((lag - 1_800.0).abs() < 1.0, "restored lag was {lag}");
+    }
+
+    #[test]
+    fn restore_keeps_only_strictly_advancing_samples() {
+        let now_ms = 1_800_000_000_000u64;
+        let mut head = HeadState::new(Some(1_000));
+        head.restore(
+            vec![
+                HeadSample {
+                    at_ms: now_ms - 1_200_000,
+                    seq: 1_000,
+                },
+                HeadSample {
+                    at_ms: now_ms - 900_000,
+                    seq: 1_400,
+                },
+                // A stale/backwards sample must not enter the history.
+                HeadSample {
+                    at_ms: now_ms - 600_000,
+                    seq: 1_300,
+                },
+                HeadSample {
+                    at_ms: now_ms - 300_000,
+                    seq: 1_800,
+                },
+            ],
+            now_ms,
+        );
+
+        let seqs: Vec<u64> = head.history.iter().map(|sample| sample.seq).collect();
+        assert_eq!(seqs, vec![1_000, 1_400, 1_800]);
+    }
+
+    #[test]
+    fn restored_history_works_for_samples_older_than_process_uptime() {
+        let now_ms = TEST_EPOCH_MS;
+        let two_days_ms = 2 * 24 * 60 * 60 * 1000;
+        let mut head = HeadState::new(Some(1_000));
+        head.restore(
+            vec![
+                HeadSample {
+                    at_ms: now_ms - two_days_ms,
+                    seq: 1_000,
+                },
+                HeadSample {
+                    at_ms: now_ms - two_days_ms + 600_000,
+                    seq: 1_600,
+                },
+            ],
+            now_ms,
+        );
+
+        let lag = head.lag_seconds(1_000, Instant::now(), now_ms).unwrap();
+        assert!((lag - 2.0 * 24.0 * 3600.0).abs() < 1.0);
     }
 
     fn throttle(keys: &[usize]) -> Throttle {

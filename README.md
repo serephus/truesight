@@ -31,13 +31,16 @@ The collector tracks the live stream with `GetMatchHistory` and adapts its
 request rate to Valve's rate limit.
 
 - Every 10 minutes it fetches the newest public match sequence and keeps a
-  rolling 30-day history of head samples:
+  rolling 30-day history of head samples. The history is persisted in
+  `collector_state` and restored at startup:
   - `lag_matches = head_seq - cursor`
   - `lag_seconds` is the wall-clock time since the head was at the current
     cursor, interpolated from the head history. This is independent of the
-    day/night stream rate, unlike `lag_matches / current_rate`. If the cursor
-    predates the retained history (for example immediately after a restart), it
-    falls back to `lag_matches / average_stream_rate`.
+    day/night stream rate, unlike `lag_matches / current_rate`. The persisted
+    history means a normal restart does not fall back to a rate-based estimate.
+    Only when the cursor predates the retained history (for example after more
+    than 30 days of downtime) does it fall back to
+    `lag_matches / average_stream_rate`.
   - the stream rate in matches/second from consecutive head samples
 - Between head refreshes the head sequence is extrapolated at the observed
   stream rate, up to a 30-minute limit. If the history stream returns repeated
@@ -207,6 +210,9 @@ Current time lag: 3s (12 matches)
 Samples: 288 known, 0 unknown
 Cursor: 123456789
 ```
+
+The head history is restored from `collector_state` on startup, so a normal
+restart no longer produces a misleading maximum from the rate-based fallback.
 
 Enable it with `TRUESIGHT_LAG_REPORT_ENABLED=true` and configure
 `TRUESIGHT_TELEGRAM_BOT_TOKEN` plus `TRUESIGHT_TELEGRAM_CHAT_ID`. Failed sends
