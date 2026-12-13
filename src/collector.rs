@@ -737,10 +737,13 @@ pub async fn run(
         }
 
         let now = Instant::now();
+        let now_ms = now_millis();
         let lag_matches = head.lag_matches(cursor, now);
-        let lag_seconds = head.lag_seconds(cursor, now, now_millis());
+        // The report only accepts true wall-clock lag. If the cursor predates
+        // the retained history, report unknown instead of a rate-based guess.
+        let reported_lag_seconds = head.true_lag_seconds(cursor, now_ms);
         if let Some((telegram, state)) = lag_reporter.as_mut() {
-            state.observe(lag_matches, lag_seconds, cursor);
+            state.observe(lag_matches, reported_lag_seconds, cursor);
             if state.is_due(now) {
                 let message = state.message();
                 let max_lag_seconds = state.max_lag_seconds;
@@ -825,7 +828,7 @@ pub async fn run(
                     request_rate = effective_rate,
                     mpm = effective_rate * cfg.batch_size as f64 * 60.0,
                     lag_matches = lag_matches.unwrap_or(0),
-                    lag_secs = lag_seconds.unwrap_or(0.0),
+                    lag_secs = reported_lag_seconds.unwrap_or(0.0),
                     behind,
                     limited,
                     "no new matches from the steam sequence stream"
@@ -1638,6 +1641,10 @@ mod tests {
 
         // The cursor is older than the retained history, so use the average
         // observed rate as a fallback instead of the instantaneous rate.
+        assert!(
+            head.true_lag_seconds(1_000, test_ms(start, at_600))
+                .is_none()
+        );
         let lag = head
             .lag_seconds(1_000, at_600, test_ms(start, at_600))
             .unwrap();
