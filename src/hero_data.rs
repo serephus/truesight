@@ -1,6 +1,6 @@
 //! Hardcoded fallback metadata for every Dota 2 hero.
 //!
-//! This is used when ClickHouse has no hero rows yet, when the Steam
+//! This is used when the database has no hero rows yet, when the Steam
 //! `IEconDOTA2_570/GetHeroes` call is unavailable, or when a newly added hero
 //! has not been fetched yet. Names and IDs are stable; the Steam metadata
 //! refresh overlays fresher data when available.

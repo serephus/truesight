@@ -1,6 +1,7 @@
-use crate::ch::ClickHouse;
 use crate::hero_data;
+use crate::model::{HistoryPoint, ModelRecord, RatingRecord, SnapshotRecord};
 use crate::period::Period;
+use crate::storage::{PairTotal, Store};
 use anyhow::Result;
 use axum::{
     Json, Router,
@@ -10,8 +11,6 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::get,
 };
-use clickhouse::Row;
-use clickhouse::sql::Identifier;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -47,7 +46,7 @@ static REQUEST_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
 pub struct AppState {
-    pub ch: ClickHouse,
+    pub store: Store,
     pub started_at: u32,
     cache: Arc<RwLock<HashMap<Period, CachedPairs>>>,
     meta_cache: Arc<RwLock<Option<CachedHeroMeta>>>,
@@ -57,7 +56,7 @@ struct CachedPairs {
     at: Instant,
     window_start: u32,
     window_end: u32,
-    pairs: Vec<PairRow>,
+    pairs: Vec<PairTotal>,
 }
 
 struct CachedHeroMeta {
@@ -66,9 +65,9 @@ struct CachedHeroMeta {
 }
 
 impl AppState {
-    pub fn new(ch: ClickHouse) -> Self {
+    pub fn new(store: Store) -> Self {
         Self {
-            ch,
+            store,
             started_at: now(),
             cache: Arc::new(RwLock::new(HashMap::new())),
             meta_cache: Arc::new(RwLock::new(None)),
@@ -242,57 +241,16 @@ struct HealthResponse {
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
-    let matches_table = state.ch.table("matches");
-    let matches: Vec<CountRow> = state
-        .ch
-        .query_with(
-            "SELECT count() AS count, max(start_time) AS latest, max(match_seq_num) AS seq FROM ?",
-            |query| query.bind(Identifier(&matches_table)),
-        )
-        .await
-        .map_err(ApiError::internal)?;
-    let row = matches.into_iter().next().unwrap_or_default();
-
-    let state_table = state.ch.table("collector_state");
-    let seq: Vec<StateValue> = state
-        .ch
-        .query_with(
-            "SELECT value FROM ? WHERE key = ? ORDER BY updated_at DESC LIMIT 1",
-            |query| query.bind(Identifier(&state_table)).bind("last_seq"),
-        )
-        .await
-        .map_err(ApiError::internal)?;
-    let last_seq = seq
-        .first()
-        .and_then(|v| v.value.parse::<u64>().ok())
-        .or((row.seq > 0).then_some(row.seq));
-
-    let models_table = state.ch.table("rating_models");
-    let models: Vec<ModelTime> = state
-        .ch
-        .query_with(
-            "SELECT period, max(computed_at) AS computed_at FROM ? GROUP BY period",
-            |query| query.bind(Identifier(&models_table)),
-        )
-        .await
-        .map_err(ApiError::internal)?;
-    let rankings = models
-        .into_iter()
-        .map(|m| (m.period, m.computed_at))
-        .collect();
-
-    let heroes_table = state.ch.table("heroes");
-    let db_heroes = state
-        .ch
-        .query_with::<HeroCount, _>("SELECT uniqExact(hero_id) AS heroes FROM ?", |query| {
-            query.bind(Identifier(&heroes_table))
-        })
-        .await
-        .map(|rows| rows.first().map(|row| row.heroes).unwrap_or(0))
-        .unwrap_or_else(|error| {
-            warn!(error = %format!("{error:#}"), "failed to count ClickHouse hero metadata; using hardcoded fallback");
-            0
-        });
+    let stats = state.store.load_stats().map_err(ApiError::internal)?;
+    let last_seq = state.store.load_cursor().map_err(ApiError::internal)?;
+    let rankings = state.store.snapshot_times().map_err(ApiError::internal)?;
+    let db_heroes = state.store.hero_count().unwrap_or_else(|error| {
+        warn!(
+            error = %format!("{error:#}"),
+            "failed to count stored hero metadata; using hardcoded fallback"
+        );
+        0
+    });
     let heroes_loaded = db_heroes.max(hero_data::HEROES.len() as u64) as u32;
 
     Ok(Json(HealthResponse {
@@ -300,34 +258,11 @@ async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, A
         version: env!("CARGO_PKG_VERSION"),
         uptime_secs: now().saturating_sub(state.started_at),
         last_seq,
-        latest_match_time: row.latest,
-        matches_stored: row.count,
+        latest_match_time: stats.latest_match_time,
+        matches_stored: stats.matches_stored,
         heroes_loaded,
         rankings,
     }))
-}
-
-#[derive(Deserialize, Default, Row)]
-struct CountRow {
-    count: u64,
-    latest: u32,
-    seq: u64,
-}
-
-#[derive(Deserialize, Row)]
-struct StateValue {
-    value: String,
-}
-
-#[derive(Deserialize, Row)]
-struct ModelTime {
-    period: String,
-    computed_at: u32,
-}
-
-#[derive(Deserialize, Row)]
-struct HeroCount {
-    heroes: u64,
 }
 
 #[derive(Serialize)]
@@ -363,20 +298,7 @@ struct HeroDto {
     rank: u16,
 }
 
-#[derive(Deserialize, Row)]
-struct RatingRow {
-    hero_id: u16,
-    rating: f64,
-    rating_se: f64,
-    games: u64,
-    wins: u64,
-    win_rate: f64,
-    prev_rating: f64,
-    delta: f64,
-    rank: u16,
-}
-
-fn hero_dto(row: RatingRow, meta: Option<&HeroMeta>) -> HeroDto {
+fn hero_dto(row: RatingRecord, meta: Option<&HeroMeta>) -> HeroDto {
     let icon = meta.map(|m| m.icon.clone()).unwrap_or_default();
     let localized_name = meta
         .map(|m| m.localized_name.clone())
@@ -402,15 +324,11 @@ fn hero_dto(row: RatingRow, meta: Option<&HeroMeta>) -> HeroDto {
     }
 }
 
-#[derive(Deserialize, Row)]
-struct ModelRow {
-    computed_at: u32,
-    patch: String,
-    window_start: u32,
-    window_end: u32,
-    matches: u64,
-    converged: bool,
-    radiant_advantage: f64,
+fn load_snapshot(state: &AppState, period: Period) -> Result<Option<SnapshotRecord>, ApiError> {
+    state
+        .store
+        .load_snapshot(period)
+        .map_err(ApiError::internal)
 }
 
 async fn heroes(
@@ -418,10 +336,7 @@ async fn heroes(
     Query(query): Query<PeriodQuery>,
 ) -> Result<Json<HeroesResponse>, ApiError> {
     let period = parse_period(query.period.as_deref())?;
-    let Some(model) = latest_model(&state.ch, period)
-        .await
-        .map_err(ApiError::internal)?
-    else {
+    let Some(snapshot) = load_snapshot(&state, period)? else {
         return Ok(Json(HeroesResponse {
             period: period.as_str(),
             computed_at: 0,
@@ -434,11 +349,10 @@ async fn heroes(
             heroes: Vec::new(),
         }));
     };
-    let rows = latest_ratings(&state.ch, period, model.computed_at, &model.patch, None)
-        .await
-        .map_err(ApiError::internal)?;
+    let model = snapshot.model;
     let meta = hero_meta(&state).await;
-    let heroes = rows
+    let heroes = snapshot
+        .ratings
         .into_iter()
         .map(|row| {
             let hero_id = row.hero_id;
@@ -477,10 +391,7 @@ async fn trending(
         .limit
         .unwrap_or(DEFAULT_TRENDING_LIMIT)
         .clamp(1, MAX_TRENDING_LIMIT);
-    let Some(model) = latest_model(&state.ch, period)
-        .await
-        .map_err(ApiError::internal)?
-    else {
+    let Some(snapshot) = load_snapshot(&state, period)? else {
         return Ok(Json(TrendingResponse {
             period: period.as_str(),
             computed_at: 0,
@@ -490,11 +401,9 @@ async fn trending(
             heroes: Vec::new(),
         }));
     };
-    let rows = latest_ratings(&state.ch, period, model.computed_at, &model.patch, None)
-        .await
-        .map_err(ApiError::internal)?;
+    let model = snapshot.model;
     let meta = hero_meta(&state).await;
-    let heroes = select_trending(rows, limit)
+    let heroes = select_trending(snapshot.ratings, limit)
         .into_iter()
         .map(|row| {
             let hero_id = row.hero_id;
@@ -523,24 +432,6 @@ struct HeroDetailResponse {
     loses_to: Vec<Counter>,
 }
 
-#[derive(Serialize)]
-struct HistoryPoint {
-    computed_at: u32,
-    rating: f64,
-    rating_se: f64,
-    games: u64,
-    wins: u64,
-}
-
-#[derive(Deserialize, Row)]
-struct HistoryRow {
-    computed_at: u32,
-    rating: f64,
-    rating_se: f64,
-    games: u64,
-    wins: u64,
-}
-
 #[derive(Serialize, Clone)]
 struct Counter {
     hero_id: u16,
@@ -552,28 +443,14 @@ struct Counter {
     win_rate: f64,
 }
 
-#[derive(Deserialize, Clone, Row)]
-struct PairRow {
-    hero_lo: u16,
-    hero_hi: u16,
-    games: u64,
-    lo_wins: u64,
-}
-
-#[derive(Deserialize, Clone, Row)]
+#[derive(Clone)]
 struct HeroMeta {
     hero_id: u16,
-    #[serde(default)]
     name: String,
-    #[serde(default)]
     localized_name: String,
-    #[serde(default)]
     icon: String,
-    #[serde(default)]
     primary_attr: String,
-    #[serde(default)]
     attack_type: String,
-    #[serde(default)]
     roles: Vec<String>,
 }
 
@@ -583,60 +460,23 @@ async fn hero_detail(
     Query(query): Query<HeroQuery>,
 ) -> Result<Json<HeroDetailResponse>, ApiError> {
     let period = parse_period(query.period.as_deref())?;
-    let model = latest_model(&state.ch, period)
-        .await
-        .map_err(ApiError::internal)?
+    let snapshot = load_snapshot(&state, period)?
         .ok_or_else(|| ApiError::not_found("hero has no rating for this period"))?;
-    let rows = latest_ratings(
-        &state.ch,
-        period,
-        model.computed_at,
-        &model.patch,
-        Some(hero_id),
-    )
-    .await
-    .map_err(ApiError::internal)?;
+    let model = snapshot.model;
     let meta = hero_meta(&state).await;
-    let hero = rows
+    let hero = snapshot
+        .ratings
         .into_iter()
-        .next()
+        .find(|row| row.hero_id == hero_id)
         .ok_or_else(|| ApiError::not_found("hero has no rating for this period"))?;
     let computed_at = model.computed_at;
     let window_end = effective_window_end(&model);
     let hero_dto = hero_dto(hero, meta.get(&hero_id));
 
-    let ratings_table = state.ch.table("hero_ratings");
-    let history: Vec<HistoryPoint> = state
-        .ch
-        .query_with::<HistoryRow, _>(
-            "SELECT computed_at, rating, rating_se, games, wins
-             FROM ?
-             WHERE period = ? AND patch = ? AND hero_id = ?
-               AND computed_at <= ?
-             ORDER BY computed_at DESC LIMIT 168",
-            |query| {
-                query
-                    .bind(Identifier(&ratings_table))
-                    .bind(period.as_str())
-                    .bind(&model.patch)
-                    .bind(hero_id)
-                    .bind(computed_at)
-            },
-        )
-        .await
-        .map_err(ApiError::internal)?
-        .into_iter()
-        .map(|row| HistoryPoint {
-            computed_at: row.computed_at,
-            rating: row.rating,
-            rating_se: row.rating_se,
-            games: row.games,
-            wins: row.wins,
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+    let history = state
+        .store
+        .load_history(period, &model.patch, hero_id, computed_at, 168)
+        .map_err(ApiError::internal)?;
 
     let min_games = query.min_games.unwrap_or(20).max(1);
     let pairs = pair_rows(&state, period, model.window_start, window_end).await?;
@@ -705,7 +545,7 @@ async fn hero_detail(
     }))
 }
 
-fn effective_window_end(model: &ModelRow) -> u32 {
+fn effective_window_end(model: &ModelRecord) -> u32 {
     if model.window_end == 0 {
         model.computed_at
     } else {
@@ -716,7 +556,7 @@ fn effective_window_end(model: &ModelRow) -> u32 {
 /// Picks the heroes with the largest positive rating change versus their
 /// previous snapshot. Ties fall back to the higher current rating so the order
 /// is deterministic.
-fn select_trending(mut rows: Vec<RatingRow>, limit: usize) -> Vec<RatingRow> {
+fn select_trending(mut rows: Vec<RatingRecord>, limit: usize) -> Vec<RatingRecord> {
     rows.retain(|row| row.delta > 0.0 && row.delta.is_finite());
     rows.sort_by(|a, b| {
         b.delta
@@ -727,53 +567,12 @@ fn select_trending(mut rows: Vec<RatingRow>, limit: usize) -> Vec<RatingRow> {
     rows
 }
 
-async fn latest_ratings(
-    ch: &ClickHouse,
-    period: Period,
-    computed_at: u32,
-    patch: &str,
-    hero_id: Option<u16>,
-) -> Result<Vec<RatingRow>> {
-    let table = ch.table("hero_ratings");
-    let hero_id = hero_id.unwrap_or(0);
-    ch.query_with::<RatingRow, _>(
-        "SELECT hero_id, rating, rating_se, games, wins,
-                win_rate, prev_rating, delta, rank
-         FROM ?
-         WHERE period = ? AND patch = ? AND computed_at = ?
-           AND (? = 0 OR hero_id = ?)
-         ORDER BY rank ASC",
-        |query| {
-            query
-                .bind(Identifier(&table))
-                .bind(period.as_str())
-                .bind(patch)
-                .bind(computed_at)
-                .bind(hero_id)
-                .bind(hero_id)
-        },
-    )
-    .await
-}
-
-async fn latest_model(ch: &ClickHouse, period: Period) -> Result<Option<ModelRow>> {
-    let table = ch.table("rating_models");
-    let rows: Vec<ModelRow> = ch
-        .query_with(
-            "SELECT computed_at, patch, window_start, window_end, matches, converged, radiant_advantage
-             FROM ? WHERE period = ? ORDER BY computed_at DESC LIMIT 1",
-            |query| query.bind(Identifier(&table)).bind(period.as_str()),
-        )
-        .await?;
-    Ok(rows.into_iter().next())
-}
-
 async fn pair_rows(
     state: &AppState,
     period: Period,
     window_start: u32,
     window_end: u32,
-) -> Result<Vec<PairRow>, ApiError> {
+) -> Result<Vec<PairTotal>, ApiError> {
     if let Some(cached) = state.cache.read().await.get(&period)
         && cached.at.elapsed() < PAIR_CACHE_TTL
         && cached.window_start == window_start
@@ -784,24 +583,9 @@ async fn pair_rows(
 
     let since_hour = window_start / 3600 * 3600;
     let end_hour = window_end / 3600 * 3600;
-    let table = state.ch.table("hero_matchups_hourly");
-    let rows: Vec<PairRow> = state
-        .ch
-        .query_with(
-            "SELECT hero_lo, hero_hi,
-                    sum(games) AS games,
-                    sum(lo_wins) AS lo_wins
-             FROM ?
-             WHERE hour >= ? AND hour <= ?
-             GROUP BY hero_lo, hero_hi",
-            |query| {
-                query
-                    .bind(Identifier(&table))
-                    .bind(since_hour)
-                    .bind(end_hour)
-            },
-        )
-        .await
+    let rows = state
+        .store
+        .pair_totals(since_hour, end_hour)
         .map_err(ApiError::internal)?;
     state.cache.write().await.insert(
         period,
@@ -882,23 +666,28 @@ async fn hero_meta(state: &AppState) -> Arc<HashMap<u16, HeroMeta>> {
     }
 
     let mut heroes = fallback_hero_meta();
-    let table = state.ch.table("heroes");
-    match state
-        .ch
-        .query_with::<HeroMeta, _>(
-            "SELECT hero_id, name, localized_name, icon, primary_attr, attack_type, roles
-             FROM ? FINAL",
-            |query| query.bind(Identifier(&table)),
-        )
-        .await
-    {
+    match state.store.load_heroes() {
         Ok(rows) => {
             for row in rows {
-                merge_hero_meta(&mut heroes, row);
+                merge_hero_meta(
+                    &mut heroes,
+                    HeroMeta {
+                        hero_id: row.hero_id,
+                        name: row.name,
+                        localized_name: row.localized_name,
+                        icon: row.icon,
+                        primary_attr: row.primary_attr,
+                        attack_type: row.attack_type,
+                        roles: row.roles,
+                    },
+                );
             }
         }
         Err(error) => {
-            warn!(error = %format!("{error:#}"), "failed to load hero metadata from ClickHouse; using hardcoded fallback");
+            warn!(
+                error = %format!("{error:#}"),
+                "failed to load hero metadata from redb; using hardcoded fallback"
+            );
         }
     }
     let meta = Arc::new(heroes);
@@ -989,8 +778,8 @@ mod tests {
         assert_eq!(icon_url(""), "");
     }
 
-    fn rating_row(hero_id: u16, rating: f64, delta: f64) -> RatingRow {
-        RatingRow {
+    fn rating_row(hero_id: u16, rating: f64, delta: f64) -> RatingRecord {
+        RatingRecord {
             hero_id,
             rating,
             rating_se: 0.0,
@@ -1034,29 +823,25 @@ mod tests {
 
     #[test]
     fn old_models_fall_back_to_computed_at_as_window_end() {
-        let model = ModelRow {
+        let model = ModelRecord {
             computed_at: 2_000,
+            period: "day".into(),
             patch: "7.40".into(),
             window_start: 1_000,
             window_end: 0,
             matches: 10,
-            converged: true,
+            heroes: 1,
             radiant_advantage: 0.5,
+            iterations: 1,
+            converged: true,
+            log_likelihood: 0.0,
+            lambda: 1.0,
         };
         assert_eq!(effective_window_end(&model), 2_000);
     }
 
     fn test_state() -> AppState {
-        AppState::new(
-            ClickHouse::new(
-                "http://127.0.0.1:1",
-                "test",
-                "",
-                "",
-                Duration::from_millis(100),
-            )
-            .unwrap(),
-        )
+        AppState::new(Store::in_memory().unwrap())
     }
 
     async fn response_request_id(app: Router) -> String {

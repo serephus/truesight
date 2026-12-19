@@ -6,5 +6,5 @@
 
 /target
 
-# Local ClickHouse data
-/.clickhouse
+# Local redb database
+/truesight.redb

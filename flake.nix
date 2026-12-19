@@ -155,7 +155,6 @@
             name = "truesight";
             buildInputs = [
               rust
-              clickhouse
               curl
               jq
             ];
