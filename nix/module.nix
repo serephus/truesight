@@ -134,7 +134,7 @@ in
       chatId = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Telegram user or chat id that receives lag reports.";
+        description = "Telegram user or chat id that receives reports and collector alerts.";
       };
     };
 

@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 const HEAD_REFRESH: Duration = Duration::from_secs(600);
 const HEAD_EXTRAPOLATION_LIMIT: Duration = Duration::from_secs(30 * 60);
@@ -645,14 +645,19 @@ pub async fn run(
     let mut consecutive_empty = 0u32;
     let mut throttle_tracker = ThrottleTracker::new(steam.key_count());
 
+    let telegram = cfg
+        .lag_report
+        .telegram
+        .as_ref()
+        .map(TelegramClient::new)
+        .transpose()?;
+
     let mut lag_reporter = if cfg.lag_report.enabled {
-        let telegram = cfg
-            .lag_report
-            .telegram
-            .as_ref()
+        let telegram = telegram
+            .clone()
             .context("lag reporting is enabled but no Telegram configuration is available")?;
         let reporter = (
-            TelegramClient::new(telegram)?,
+            telegram,
             LagReportState::new(cfg.lag_report.interval, Instant::now()),
         );
         info!(
@@ -846,7 +851,22 @@ pub async fn run(
 
                 let token = format!("{}-{}", cursor.saturating_add(1), batch_end);
                 let (stored, rated) = match store_batch(&store, &matches, batch_end) {
-                    Ok(result) => result,
+                    Ok(BatchOutcome::Stored { stored, rated }) => (stored, rated),
+                    Ok(BatchOutcome::ParseError(parse_error)) => {
+                        error!(
+                            error = %parse_error,
+                            match_id = ?parse_error.match_id,
+                            match_seq_num = ?parse_error.match_seq_num,
+                            cursor,
+                            batch_end,
+                            "failed to parse match; stopping collector"
+                        );
+                        notify_parse_error(telegram.as_ref(), cursor, batch_end, &parse_error)
+                            .await;
+                        info!(cursor, batch_end, "collector stopped after parse error");
+                        ct.cancelled().await;
+                        return Ok(());
+                    }
                     Err(error) => {
                         warn!(
                             error = %format!("{error:#}"),
@@ -917,31 +937,108 @@ pub async fn run(
     Ok(())
 }
 
-fn store_batch(store: &Store, values: &[serde_json::Value], cursor: u64) -> Result<(usize, usize)> {
+#[derive(Debug)]
+struct MatchParseError {
+    match_id: Option<u64>,
+    match_seq_num: Option<u64>,
+    error: String,
+}
+
+impl MatchParseError {
+    fn new(value: &serde_json::Value, error: anyhow::Error) -> Self {
+        Self {
+            match_id: optional_u64(value, "match_id"),
+            match_seq_num: optional_u64(value, "match_seq_num"),
+            error: format!("{error:#}"),
+        }
+    }
+}
+
+impl std::fmt::Display for MatchParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.error)
+    }
+}
+
+enum BatchOutcome {
+    Stored { stored: usize, rated: usize },
+    ParseError(MatchParseError),
+}
+
+fn optional_u64(value: &serde_json::Value, field: &str) -> Option<u64> {
+    value.get(field).and_then(|value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+    })
+}
+
+fn parse_error_message(cursor: u64, batch_end: u64, parse_error: &MatchParseError) -> String {
+    let match_id = parse_error
+        .match_id
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    let match_seq_num = parse_error
+        .match_seq_num
+        .map(|seq| seq.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    format!(
+        "Truesight collector stopped: match parse error\n\
+         Sequence batch: {}-{batch_end}\n\
+         Match: id {match_id}, seq {match_seq_num}\n\
+         Error: {}",
+        cursor.saturating_add(1),
+        parse_error.error
+    )
+}
+
+async fn notify_parse_error(
+    telegram: Option<&TelegramClient>,
+    cursor: u64,
+    batch_end: u64,
+    parse_error: &MatchParseError,
+) {
+    let message = parse_error_message(cursor, batch_end, parse_error);
+    match telegram {
+        Some(telegram) => match telegram.send_message(&message).await {
+            Ok(()) => info!(
+                cursor,
+                batch_end, "sent parse error notification via Telegram"
+            ),
+            Err(error) => warn!(
+                error = %format!("{error:#}"),
+                cursor,
+                batch_end,
+                "failed to send parse error notification via Telegram"
+            ),
+        },
+        None => warn!(
+            cursor,
+            batch_end,
+            message = %message,
+            "parse error notification not sent because Telegram is not configured"
+        ),
+    }
+}
+
+fn store_batch(store: &Store, values: &[serde_json::Value], cursor: u64) -> Result<BatchOutcome> {
     let fetched_at = now_secs();
     let mut games = Vec::new();
-    let mut malformed = 0usize;
     for value in values {
         match Match::from_value(value) {
             Ok(game) if game.is_ranked() => games.push(game),
             Ok(_) => {}
             Err(error) => {
-                malformed = malformed.saturating_add(1);
-                debug!(error = %format!("{error:#}"), "skipping malformed match");
+                return Ok(BatchOutcome::ParseError(MatchParseError::new(value, error)));
             }
         }
     }
-    if malformed > 0 {
-        warn!(
-            cursor,
-            malformed,
-            stored = games.len(),
-            "failed to parse matches; skipping malformed payloads"
-        );
-    }
 
     let rated = store.store_games(&games, cursor, fetched_at)?;
-    Ok((games.len(), rated))
+    Ok(BatchOutcome::Stored {
+        stored: games.len(),
+        rated,
+    })
 }
 
 fn load_head_history(store: &Store) -> Vec<HeadSample> {
@@ -1676,5 +1773,27 @@ mod tests {
         assert!(message.contains("Max time lag: unknown"));
         assert!(message.contains("Current time lag: unknown"));
         assert!(message.contains("Samples: 0 known, 1 unknown"));
+    }
+
+    #[test]
+    fn parse_error_stops_batch_without_storing_or_advancing() {
+        let store = Store::in_memory().unwrap();
+        let invalid = serde_json::json!({
+            "match_id": 42,
+            "match_seq_num": 99,
+            "start_time": 1_700_000_000u32,
+        });
+        let outcome = store_batch(&store, &[invalid], 120).unwrap();
+        let BatchOutcome::ParseError(parse_error) = outcome else {
+            panic!("expected parse error");
+        };
+        assert_eq!(parse_error.match_id, Some(42));
+        assert_eq!(parse_error.match_seq_num, Some(99));
+        let message = parse_error_message(100, 120, &parse_error);
+        assert!(message.contains("101-120"));
+        assert!(message.contains("id 42, seq 99"));
+        assert!(message.contains("missing radiant_win"));
+        assert_eq!(store.load_cursor().unwrap(), None);
+        assert_eq!(store.load_stats().unwrap().matches_stored, 0);
     }
 }

@@ -163,7 +163,7 @@ Everything is environment-driven (no CLI flags).
 | `TRUESIGHT_LAG_REPORT_INTERVAL_SECS` | `86400` | Seconds between lag reports |
 | `TRUESIGHT_TELEGRAM_BOT_TOKEN` | — | Bot token used to send reports |
 | `TRUESIGHT_TELEGRAM_BOT_TOKEN_FILE` | — | File containing the bot token |
-| `TRUESIGHT_TELEGRAM_CHAT_ID` | — | Telegram user or chat that receives reports |
+| `TRUESIGHT_TELEGRAM_CHAT_ID` | — | Telegram user or chat that receives reports and collector alerts |
 | `TRUESIGHT_TELEGRAM_BASE_URL` | `https://api.telegram.org` | Override for tests |
 | `TRUESIGHT_TELEGRAM_TIMEOUT_SECS` | `15` | Telegram HTTP timeout |
 | `TRUESIGHT_STEAM_TIMEOUT_SECS` | `30` | Steam HTTP timeout |
@@ -206,6 +206,10 @@ Enable it with `TRUESIGHT_LAG_REPORT_ENABLED=true` and configure
 `TRUESIGHT_TELEGRAM_BOT_TOKEN` plus `TRUESIGHT_TELEGRAM_CHAT_ID`. Failed sends
 are retried after 10 minutes; the accumulated maximum is kept until a report is
 delivered successfully.
+
+The same Telegram credentials are used to alert when the collector encounters a
+match parse error. The collector stops without advancing its checkpoint and
+waits for a restart.
 
 ### Log redaction
 
@@ -325,7 +329,9 @@ batch after a crash cannot double-count.
   put nginx in front for public deployments.
 - Steam's sequence endpoint is global; unranked matches are skipped but still
   advance the checkpoint, so the collector never gets stuck on them.
-- Malformed payloads are skipped and logged; they are not retained.
+- Malformed payloads stop the collector without advancing the checkpoint and
+  send a Telegram notification when Telegram is configured; fix the parser and
+  restart to resume.
 
 ## Model limitations
 
