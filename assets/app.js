@@ -85,6 +85,14 @@ function formatHour(unix) {
   });
 }
 
+function formatBucket(unix, interval) {
+  if (!unix) return "";
+  const options = interval === "day"
+    ? { month: "short", day: "numeric" }
+    : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
+  return new Date(unix * 1000).toLocaleString(undefined, options);
+}
+
 function formatDuration(seconds) {
   const value = Number(seconds || 0);
   const minutes = Math.floor(value / 60);
@@ -196,15 +204,16 @@ function lineChart(hours, series, options = {}) {
       : `<circle cx="${points[0].split(",")[0]}" cy="${points[0].split(",")[1]}" r="2.5" fill="${s.color}"/>`
     ).join("");
   }).join("");
-  const first = formatHour(hours[0]);
-  const last = formatHour(hours[hours.length - 1]);
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(options.label || "hourly chart")}">
+  const first = formatBucket(hours[0], options.interval);
+  const last = formatBucket(hours[hours.length - 1], options.interval);
+  const pointLabel = options.interval === "day" ? "daily points" : "hourly points";
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(options.label || "timeline chart")}">
       ${grid}
       ${paths}
       <text x="${pad.left}" y="${height - 6}" class="chart-label">${esc(first)}</text>
       <text x="${width - pad.right}" y="${height - 6}" text-anchor="end" class="chart-label">${esc(last)}</text>
     </svg>
-    <div class="chart-note">${hours.length} hourly points${options.note ? ` · ${esc(options.note)}` : ""}</div>`;
+    <div class="chart-note">${hours.length} ${pointLabel}${options.note ? ` · ${esc(options.note)}` : ""}</div>`;
 }
 
 function renderStats(data) {
@@ -213,23 +222,25 @@ function renderStats(data) {
     ? `<span>Window <b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b></span>`
     : "";
   const avg = data.average_duration_secs == null ? "—" : formatDuration(data.average_duration_secs);
+  const interval = data.interval || "hour";
   el.statsSummary.innerHTML = [
     windowRange,
+    `<span><b>${interval === "day" ? "Daily" : "Hourly"}</b> buckets</span>`,
     `<span>Total games <b>${num(data.total_games)}</b></span>`,
     `<span>Ranked All Pick <b>${num(data.ranked_ap_matches)}</b></span>`,
     `<span>Average duration <b>${avg}</b></span>`,
   ].filter(Boolean).join("");
 
-  const hours = (data.hours || []).map((point) => point.hour);
-  const points = data.hours || [];
+  const hours = (data.buckets || []).map((point) => point.start);
+  const points = data.buckets || [];
   el.chartTotalGames.innerHTML = lineChart(hours, [{
     values: points.map((point) => point.total_games),
     color: SERIES_COLORS[0],
-  }], { zeroBaseline: true, format: (v) => num(v), label: "total games per hour" });
+  }], { zeroBaseline: true, format: (v) => num(v), interval, label: "total games" });
   el.chartAvgDuration.innerHTML = lineChart(hours, [{
     values: points.map((point) => point.average_duration_secs == null ? null : point.average_duration_secs / 60),
     color: SERIES_COLORS[1],
-  }], { zeroBaseline: true, format: (v) => `${num(v, 1)}m`, label: "average duration per hour" });
+  }], { zeroBaseline: true, format: (v) => `${num(v, 1)}m`, interval, label: "average duration" });
 
   const modeSeries = (data.mode_series || []).map((mode, index) => ({
     label: modeLabel(mode.lobby_type, mode.game_mode),
@@ -240,7 +251,8 @@ function renderStats(data) {
   el.chartGameModes.innerHTML = lineChart(hours, modeSeries, {
     zeroBaseline: true,
     format: (v) => `${v.toFixed(1)}%`,
-    label: "game mode ratio per hour",
+    interval,
+    label: "game mode ratio",
   });
   el.gameModeLegend.innerHTML = modeSeries.map((series) => `
     <span class="legend-item"><i style="background:${series.color}"></i>
@@ -278,16 +290,17 @@ async function loadHeroStats(heroId) {
   const period = state.period;
   const data = await api(`/api/stats/heroes/${heroId}?period=${period}`);
   if (state.period !== period || state.statsHeroId !== heroId) return;
-  const hours = (data.hours || []).map((point) => point.hour);
-  const points = data.hours || [];
+  const interval = data.interval || "hour";
+  const hours = (data.buckets || []).map((point) => point.start);
+  const points = data.buckets || [];
   el.chartHeroPick.innerHTML = lineChart(hours, [{
     values: points.map((point) => point.pick_rate * 100),
     color: SERIES_COLORS[0],
-  }], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, label: "hero pick rate" });
+  }], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, interval, label: "hero pick rate" });
   el.chartHeroWin.innerHTML = lineChart(hours, [{
     values: points.map((point) => point.win_rate == null ? null : point.win_rate * 100),
     color: SERIES_COLORS[3],
-  }], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, label: "hero win rate" });
+  }], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, interval, label: "hero win rate" });
 }
 
 function periodLabel() {
@@ -506,6 +519,13 @@ function refresh() {
   loadStats().catch(showError);
 }
 
+function updatePeriodTabs() {
+  document.querySelectorAll("#periods .tab").forEach((tab) => {
+    tab.hidden = state.view === "stats" && tab.dataset.period === "week";
+    tab.classList.toggle("active", tab.dataset.period === state.period);
+  });
+}
+
 function setView(view) {
   state.view = view;
   document.querySelectorAll("#views .view-tab").forEach((tab) => {
@@ -515,14 +535,17 @@ function setView(view) {
   el.trendingView.hidden = view !== "trending";
   el.statsView.hidden = view !== "stats";
   el.search.hidden = view !== "strength";
+  updatePeriodTabs();
+  if (view === "stats" && state.period === "week") {
+    setPeriod("day");
+    return;
+  }
   closeModal();
 }
 
 function setPeriod(period) {
   state.period = period;
-  document.querySelectorAll("#periods .tab").forEach((tab) => {
-    tab.classList.toggle("active", tab.dataset.period === period);
-  });
+  updatePeriodTabs();
   closeModal();
   refresh();
 }
