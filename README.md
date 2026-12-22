@@ -297,8 +297,8 @@ systemd hardening.
 | `GET /api/health` | Uptime, checkpoint, stored match count, snapshot times |
 | `GET /api/heroes?period=day\|week\|month` | Latest hero leaderboard |
 | `GET /api/trending?period=day\|week\|month&limit=5` | Top rating risers for the frozen period trending list |
-| `GET /api/stats?period=day\|week\|month` | Hourly aggregate game statistics, mode ratios, and hero pick/win rates |
-| `GET /api/stats/heroes/{hero_id}?period=…` | Hourly pick/win-rate series for one hero (Ranked All Pick) |
+| `GET /api/stats?period=day\|month` | Hourly (day) or daily (month) aggregate game statistics, mode ratios, and hero pick/win rates |
+| `GET /api/stats/heroes/{hero_id}?period=…` | Hourly (day) or daily (month) pick/win-rate series for one hero |
 | `GET /api/heroes/{hero_id}?period=…&min_games=20` | Hero detail, history, counters |
 
 Hero responses include the anchored `window_start` and `window_end` timestamps.
@@ -308,15 +308,18 @@ period's frozen trending list. The list is updated at most once per period
 (daily/weekly/monthly) or when the patch changes, so it stays stable between
 refreshes. `limit` defaults to 5 and is clamped to 50.
 
-`/api/stats` returns hourly buckets over the anchored period window. Total games
-played and game-mode ratios count all public matches and all `(lobby_type,
-game_mode)` combinations. Average game duration, hero pick rate (picks divided
-by total hero picks), and hero win rate only count Ranked All Pick matches.
+`/api/stats` supports `period=day` and `period=month` (weekly is rejected).
+Day buckets are hourly; month buckets are grouped by UTC day, stamped at the
+start of each day. Total games played and game-mode ratios count all public
+matches and all `(lobby_type, game_mode)` combinations. Average game duration,
+hero pick rate (picks divided by total hero picks), and hero win rate only
+count Ranked All Pick matches.
 
 The frontend is embedded in the binary (`assets/`), so no Node build step or
 static file deployment is required. The UI has three top-level tabs — **Hero
 strength** (the searchable leaderboard), **Trending**, and **Game stats** — with
-day/week/month period sub-tabs, plus a hero detail modal. Hero objects include `localized_name`,
+day/week/month period sub-tabs (day/month only on Game stats), plus a hero
+detail modal. Hero objects include `localized_name`,
 `icon`, `icon_url`, `primary_attr`, `attack_type`, and `roles`, loaded from
 Steam's `IEconDOTA2_570/GetHeroes` endpoint. Hero metadata is refreshed even
 when the match collector is disabled, as long as Steam keys are configured.

@@ -434,20 +434,21 @@ async fn trending(
 #[derive(Serialize)]
 struct GameStatsResponse {
     period: &'static str,
+    interval: &'static str,
     window_start: u32,
     window_end: u32,
     total_games: u64,
     ranked_ap_matches: u64,
     average_duration_secs: Option<f64>,
-    hours: Vec<GameStatsHour>,
+    buckets: Vec<GameStatsBucket>,
     game_modes: Vec<GameModeShare>,
     mode_series: Vec<GameModeSeries>,
     heroes: Vec<HeroGameStats>,
 }
 
 #[derive(Serialize)]
-struct GameStatsHour {
-    hour: u32,
+struct GameStatsBucket {
+    start: u32,
     total_games: u64,
     ranked_ap_matches: u64,
     average_duration_secs: Option<f64>,
@@ -486,15 +487,16 @@ struct HeroGameStats {
 #[derive(Serialize)]
 struct HeroStatsResponse {
     period: &'static str,
+    interval: &'static str,
     hero_id: u16,
     window_start: u32,
     window_end: u32,
-    hours: Vec<HeroStatsHour>,
+    buckets: Vec<HeroStatsBucket>,
 }
 
 #[derive(Serialize)]
-struct HeroStatsHour {
-    hour: u32,
+struct HeroStatsBucket {
+    start: u32,
     picks: u64,
     pick_rate: f64,
     wins: u64,
@@ -504,8 +506,19 @@ struct HeroStatsHour {
 struct StatsWindow {
     window_start: u32,
     window_end: u32,
-    since_hour: u32,
-    end_hour: u32,
+    interval_secs: u32,
+    query_since_hour: u32,
+    query_end_hour: u32,
+    since_bucket: u32,
+    end_bucket: u32,
+}
+
+fn parse_stats_period(value: Option<&str>) -> Result<RatingPeriod, ApiError> {
+    let period = parse_period(value)?;
+    match period {
+        RatingPeriod::Day | RatingPeriod::Month => Ok(period),
+        RatingPeriod::Week => Err(ApiError::bad_request("period must be day or month")),
+    }
 }
 
 fn stats_window(anchor: u32, period: RatingPeriod) -> Option<StatsWindow> {
@@ -513,78 +526,100 @@ fn stats_window(anchor: u32, period: RatingPeriod) -> Option<StatsWindow> {
         return None;
     }
     let window_start = anchor.saturating_sub(period.seconds());
+    let interval_secs = match period {
+        RatingPeriod::Month => 86_400,
+        _ => 3_600,
+    };
     Some(StatsWindow {
         window_start,
         window_end: anchor,
-        since_hour: window_start / 3600 * 3600,
-        end_hour: anchor / 3600 * 3600,
+        interval_secs,
+        query_since_hour: window_start / 3600 * 3600,
+        query_end_hour: anchor / 3600 * 3600,
+        since_bucket: window_start / interval_secs * interval_secs,
+        end_bucket: anchor / interval_secs * interval_secs,
     })
 }
 
-fn hour_buckets(since_hour: u32, end_hour: u32) -> Vec<u32> {
-    let mut hours = Vec::new();
-    if since_hour > end_hour {
-        return hours;
+fn stats_interval_label(period: RatingPeriod) -> &'static str {
+    match period {
+        RatingPeriod::Month => "day",
+        _ => "hour",
     }
-    let mut hour = since_hour;
+}
+
+fn bucket_key(timestamp: u32, interval_secs: u32) -> u32 {
+    timestamp / interval_secs * interval_secs
+}
+
+fn bucket_starts(since_bucket: u32, end_bucket: u32, interval_secs: u32) -> Vec<u32> {
+    let mut starts = Vec::new();
+    if since_bucket > end_bucket || interval_secs == 0 {
+        return starts;
+    }
+    let mut start = since_bucket;
     loop {
-        hours.push(hour);
-        if hour >= end_hour {
+        starts.push(start);
+        if start >= end_bucket {
             break;
         }
-        hour = hour.saturating_add(3600);
+        start = start.saturating_add(interval_secs);
     }
-    hours
+    starts
 }
 
 async fn game_stats(
     State(state): State<AppState>,
     Query(query): Query<PeriodQuery>,
 ) -> Result<Json<GameStatsResponse>, ApiError> {
-    let period = parse_period(query.period.as_deref())?;
+    let period = parse_stats_period(query.period.as_deref())?;
     let collector = state.store.load_stats().map_err(ApiError::internal)?;
     let Some(window) = stats_window(collector.latest_match_time, period) else {
         return Ok(Json(GameStatsResponse {
             period: period.as_str(),
+            interval: stats_interval_label(period),
             window_start: 0,
             window_end: 0,
             total_games: 0,
             ranked_ap_matches: 0,
             average_duration_secs: None,
-            hours: Vec::new(),
+            buckets: Vec::new(),
             game_modes: Vec::new(),
             mode_series: Vec::new(),
             heroes: Vec::new(),
         }));
     };
 
-    let hours = hour_buckets(window.since_hour, window.end_hour);
-    let summaries: HashMap<u32, HourlyGameStats> = state
+    let bucket_starts = bucket_starts(window.since_bucket, window.end_bucket, window.interval_secs);
+    let mut summaries: HashMap<u32, HourlyGameStats> = HashMap::new();
+    for (hour, stats) in state
         .store
-        .game_stats_range(window.since_hour, window.end_hour)
+        .game_stats_range(window.query_since_hour, window.query_end_hour)
         .map_err(ApiError::internal)?
-        .into_iter()
-        .collect();
+    {
+        let key = bucket_key(hour, window.interval_secs);
+        summaries.entry(key).or_default().add(stats);
+    }
     let mode_rows = state
         .store
-        .game_modes_range(window.since_hour, window.end_hour)
+        .game_modes_range(window.query_since_hour, window.query_end_hour)
         .map_err(ApiError::internal)?;
     let hero_rows = state
         .store
-        .ranked_hero_stats_range(window.since_hour, window.end_hour)
+        .ranked_hero_stats_range(window.query_since_hour, window.query_end_hour)
         .map_err(ApiError::internal)?;
 
     let mut total_games = 0u64;
     let mut ranked_ap_matches = 0u64;
     let mut ranked_ap_duration = 0u64;
-    let mut hour_points = Vec::with_capacity(hours.len());
-    for hour in &hours {
-        let stats = summaries.get(hour).copied().unwrap_or_default();
+    let mut bucket_points = Vec::with_capacity(bucket_starts.len());
+    for start in &bucket_starts {
+        let stats = summaries.get(start).copied().unwrap_or_default();
         total_games = total_games.saturating_add(stats.all_matches);
         ranked_ap_matches = ranked_ap_matches.saturating_add(stats.ranked_ap_matches);
         ranked_ap_duration = ranked_ap_duration.saturating_add(stats.ranked_ap_duration_secs);
-        hour_points.push(GameStatsHour {
-            hour: *hour,
+        bucket_points.push(GameStatsBucket {
+            start: *start,
             total_games: stats.all_matches,
             ranked_ap_matches: stats.ranked_ap_matches,
             average_duration_secs: (stats.ranked_ap_matches > 0)
@@ -593,13 +628,14 @@ async fn game_stats(
     }
 
     let mut mode_totals: HashMap<(u8, u8), u64> = HashMap::new();
-    let mut mode_hourly: HashMap<(u8, u8), HashMap<u32, u64>> = HashMap::new();
+    let mut mode_buckets: HashMap<(u8, u8), HashMap<u32, u64>> = HashMap::new();
     for (hour, lobby_type, game_mode, games) in mode_rows {
         let key = (lobby_type, game_mode);
         let total = mode_totals.entry(key).or_default();
         *total = total.saturating_add(games);
-        let hourly = mode_hourly.entry(key).or_default();
-        let value = hourly.entry(hour).or_default();
+        let bucket = bucket_key(hour, window.interval_secs);
+        let buckets = mode_buckets.entry(key).or_default();
+        let value = buckets.entry(bucket).or_default();
         *value = value.saturating_add(games);
     }
     let mut game_modes: Vec<GameModeShare> = mode_totals
@@ -625,15 +661,15 @@ async fn game_stats(
         .take(MODE_SERIES_LIMIT)
         .map(|mode| {
             let key = (mode.lobby_type, mode.game_mode);
-            let values = hour_points
+            let values = bucket_points
                 .iter()
                 .map(|point| {
                     if point.total_games == 0 {
                         0.0
                     } else {
-                        let games = mode_hourly
+                        let games = mode_buckets
                             .get(&key)
-                            .and_then(|hourly| hourly.get(&point.hour))
+                            .and_then(|buckets| buckets.get(&point.start))
                             .copied()
                             .unwrap_or(0);
                         games as f64 / point.total_games as f64
@@ -696,13 +732,14 @@ async fn game_stats(
 
     Ok(Json(GameStatsResponse {
         period: period.as_str(),
+        interval: stats_interval_label(period),
         window_start: window.window_start,
         window_end: window.window_end,
         total_games,
         ranked_ap_matches,
         average_duration_secs: (ranked_ap_matches > 0)
             .then_some(ranked_ap_duration as f64 / ranked_ap_matches as f64),
-        hours: hour_points,
+        buckets: bucket_points,
         game_modes,
         mode_series,
         heroes,
@@ -714,45 +751,52 @@ async fn stats_hero(
     Path(hero_id): Path<u16>,
     Query(query): Query<PeriodQuery>,
 ) -> Result<Json<HeroStatsResponse>, ApiError> {
-    let period = parse_period(query.period.as_deref())?;
+    let period = parse_stats_period(query.period.as_deref())?;
     let collector = state.store.load_stats().map_err(ApiError::internal)?;
     let Some(window) = stats_window(collector.latest_match_time, period) else {
         return Ok(Json(HeroStatsResponse {
             period: period.as_str(),
+            interval: stats_interval_label(period),
             hero_id,
             window_start: 0,
             window_end: 0,
-            hours: Vec::new(),
+            buckets: Vec::new(),
         }));
     };
 
-    let hours = hour_buckets(window.since_hour, window.end_hour);
-    let summaries: HashMap<u32, HourlyGameStats> = state
+    let bucket_starts = bucket_starts(window.since_bucket, window.end_bucket, window.interval_secs);
+    let mut summaries: HashMap<u32, u64> = HashMap::new();
+    for (hour, stats) in state
         .store
-        .game_stats_range(window.since_hour, window.end_hour)
+        .game_stats_range(window.query_since_hour, window.query_end_hour)
         .map_err(ApiError::internal)?
-        .into_iter()
-        .collect();
+    {
+        let key = bucket_key(hour, window.interval_secs);
+        let entry = summaries.entry(key).or_default();
+        *entry = entry.saturating_add(stats.ranked_ap_hero_picks);
+    }
     let hero_rows = state
         .store
-        .ranked_hero_stats_range(window.since_hour, window.end_hour)
+        .ranked_hero_stats_range(window.query_since_hour, window.query_end_hour)
         .map_err(ApiError::internal)?;
-    let counts: HashMap<u32, (u64, u64)> = hero_rows
-        .into_iter()
-        .filter(|(_, row_hero_id, _)| *row_hero_id == hero_id)
-        .map(|(hour, _, counts)| (hour, (counts.games, counts.wins)))
-        .collect();
+    let mut counts: HashMap<u32, (u64, u64)> = HashMap::new();
+    for (hour, row_hero_id, row_counts) in hero_rows {
+        if row_hero_id != hero_id {
+            continue;
+        }
+        let key = bucket_key(hour, window.interval_secs);
+        let entry = counts.entry(key).or_default();
+        entry.0 = entry.0.saturating_add(row_counts.games);
+        entry.1 = entry.1.saturating_add(row_counts.wins);
+    }
 
-    let points = hours
+    let points = bucket_starts
         .into_iter()
-        .map(|hour| {
-            let (picks, wins) = counts.get(&hour).copied().unwrap_or_default();
-            let total_picks = summaries
-                .get(&hour)
-                .map(|stats| stats.ranked_ap_hero_picks)
-                .unwrap_or(0);
-            HeroStatsHour {
-                hour,
+        .map(|start| {
+            let (picks, wins) = counts.get(&start).copied().unwrap_or_default();
+            let total_picks = summaries.get(&start).copied().unwrap_or(0);
+            HeroStatsBucket {
+                start,
                 picks,
                 pick_rate: if total_picks > 0 {
                     picks as f64 / total_picks as f64
@@ -767,10 +811,11 @@ async fn stats_hero(
 
     Ok(Json(HeroStatsResponse {
         period: period.as_str(),
+        interval: stats_interval_label(period),
         hero_id,
         window_start: window.window_start,
         window_end: window.window_end,
-        hours: points,
+        buckets: points,
     }))
 }
 
@@ -1117,6 +1162,27 @@ mod tests {
         assert!(icon_url("bad\"slug").ends_with("/badslug.png"));
         assert!(!icon_url("bad\"slug").contains('"'));
         assert_eq!(icon_url(""), "");
+    }
+
+    #[test]
+    fn game_stats_periods_and_buckets_follow_interval() {
+        assert!(parse_stats_period(Some("week")).is_err());
+        assert!(parse_stats_period(Some("day")).is_ok());
+        assert!(parse_stats_period(Some("month")).is_ok());
+
+        let anchor = 1_800_000_000;
+        let day = stats_window(anchor, RatingPeriod::Day).unwrap();
+        assert_eq!(day.interval_secs, 3_600);
+        assert_eq!(
+            bucket_starts(day.since_bucket, day.end_bucket, day.interval_secs).len(),
+            25
+        );
+
+        let month = stats_window(anchor, RatingPeriod::Month).unwrap();
+        assert_eq!(month.interval_secs, 86_400);
+        let starts = bucket_starts(month.since_bucket, month.end_bucket, month.interval_secs);
+        assert!((30..=32).contains(&starts.len()));
+        assert!(starts.iter().all(|start| start % 86_400 == 0));
     }
 
     #[test]
