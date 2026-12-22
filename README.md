@@ -112,8 +112,11 @@ P(hero_a beats hero_b) = sigmoid(r_a - r_b + gamma * radiant_side)
 - Standard errors come from the diagonal of the inverse Hessian (Laplace
   approximation).
 - Time decay is applied per hourly aggregate using the anchored window.
-- Standard errors come from the diagonal of the inverse Hessian (Laplace
-  approximation).
+- Each snapshot stores the previous rating and the delta, so the UI can show
+  rising/falling heroes.
+- Each period's trending list is frozen after it is computed and refreshed at
+  most once per period (daily for `day`, weekly for `week`, monthly for
+  `month`). A patch change refreshes it immediately.
 - A period is skipped when the anchored window, patch, and latest ingestion time
   are unchanged, so repeated ticks do not create flat duplicate snapshots.
 - If `TRUESIGHT_PATCH_START` is set, every window is clipped to that timestamp,
@@ -292,13 +295,20 @@ systemd hardening.
 |---|---|
 | `GET /api/health` | Uptime, checkpoint, stored match count, snapshot times |
 | `GET /api/heroes?period=day\|week\|month` | Latest hero leaderboard |
+| `GET /api/trending?period=day\|week\|month&limit=5` | Top rating risers for the frozen period trending list |
 | `GET /api/heroes/{hero_id}?period=…&min_games=20` | Hero detail, history, counters |
 
 Hero responses include the anchored `window_start` and `window_end` timestamps.
 
+`/api/trending` returns the heroes with the largest positive `delta` in the
+period's frozen trending list. The list is updated at most once per period
+(daily/weekly/monthly) or when the patch changes, so it stays stable between
+refreshes. `limit` defaults to 5 and is clamped to 50.
+
 The frontend is embedded in the binary (`assets/`), so no Node build step or
 static file deployment is required. The UI is a single leaderboard with search,
-day/week/month switching, and a hero detail modal. Hero objects include `localized_name`,
+day/week/month switching, a trending-risers row, and a hero detail modal. Hero
+objects include `localized_name`,
 `icon`, `icon_url`, `primary_attr`, `attack_type`, and `roles`, loaded from
 Steam's `IEconDOTA2_570/GetHeroes` endpoint. Hero metadata is refreshed even
 when the match collector is disabled, as long as Steam keys are configured.
@@ -317,6 +327,7 @@ with stored metadata on read. A Steam refresh always takes precedence.
 | `hero_matchups_hourly` | `(hour, hero_lo, hero_hi)` | `MatchupCounts` | Cross-team pair counts per hour |
 | `hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Hero wins/games per hour |
 | `ratings` | `RatingPeriod` | `SnapshotRecord` | Latest rating model + hero leaderboard |
+| `trending` | `RatingPeriod` | `TrendingRecord` | Frozen trending-riser list per period |
 | `rating_history` | `(RatingPeriod, patch, hero_id, computed_at)` | `HistoryRecord` | Rating history per hero |
 
 Structured values implement redb's `Value` trait with a compact little-endian

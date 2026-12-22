@@ -39,6 +39,8 @@ const PAIR_CACHE_TTL: Duration = Duration::from_secs(60);
 const HERO_META_CACHE_TTL: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_TRENDING_LIMIT: usize = 5;
+const MAX_TRENDING_LIMIT: usize = 50;
 const REQUEST_ID_HEADER: &str = "x-request-id";
 static REQUEST_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -101,6 +103,7 @@ pub fn router(state: AppState) -> Router {
         .route("/static/style.css", get(style_css))
         .route("/api/health", get(health))
         .route("/api/heroes", get(heroes))
+        .route("/api/trending", get(trending))
         .route("/api/heroes/{hero_id}", get(hero_detail))
         .layer(CompressionLayer::new())
         .layer(TimeoutLayer::with_status_code(
@@ -219,6 +222,12 @@ struct HeroQuery {
     min_games: Option<u64>,
 }
 
+#[derive(Deserialize)]
+struct TrendingQuery {
+    period: Option<String>,
+    limit: Option<usize>,
+}
+
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
@@ -284,6 +293,8 @@ struct HeroDto {
     games: u64,
     wins: u64,
     win_rate: f64,
+    prev_rating: f64,
+    delta: f64,
     rank: u16,
 }
 
@@ -307,6 +318,8 @@ fn hero_dto(row: RatingRecord, meta: Option<&HeroMeta>) -> HeroDto {
         games: row.games,
         wins: row.wins,
         win_rate: row.win_rate,
+        prev_rating: row.prev_rating,
+        delta: row.delta,
         rank: row.rank,
     }
 }
@@ -358,6 +371,59 @@ async fn heroes(
         matches: model.matches,
         converged: model.converged,
         radiant_advantage: model.radiant_advantage,
+        heroes,
+    }))
+}
+
+#[derive(Serialize)]
+struct TrendingResponse {
+    period: &'static str,
+    computed_at: u32,
+    patch: String,
+    window_start: u32,
+    window_end: u32,
+    heroes: Vec<HeroDto>,
+}
+
+async fn trending(
+    State(state): State<AppState>,
+    Query(query): Query<TrendingQuery>,
+) -> Result<Json<TrendingResponse>, ApiError> {
+    let period = parse_period(query.period.as_deref())?;
+    let limit = query
+        .limit
+        .unwrap_or(DEFAULT_TRENDING_LIMIT)
+        .clamp(1, MAX_TRENDING_LIMIT);
+    let Some(trending) = state
+        .store
+        .load_trending(period)
+        .map_err(ApiError::internal)?
+    else {
+        return Ok(Json(TrendingResponse {
+            period: period.as_str(),
+            computed_at: 0,
+            patch: String::new(),
+            window_start: 0,
+            window_end: 0,
+            heroes: Vec::new(),
+        }));
+    };
+    let meta = hero_meta(&state).await;
+    let heroes = trending
+        .heroes
+        .into_iter()
+        .take(limit)
+        .map(|row| {
+            let hero_id = row.hero_id;
+            hero_dto(row, meta.get(&hero_id))
+        })
+        .collect();
+    Ok(Json(TrendingResponse {
+        period: period.as_str(),
+        computed_at: trending.updated_at,
+        patch: trending.patch,
+        window_start: trending.window_start,
+        window_end: trending.window_end,
         heroes,
     }))
 }

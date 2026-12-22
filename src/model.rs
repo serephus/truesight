@@ -367,6 +367,8 @@ pub struct RatingRecord {
     pub games: u64,
     pub wins: u64,
     pub win_rate: f64,
+    pub prev_rating: f64,
+    pub delta: f64,
     pub rank: u16,
 }
 
@@ -374,6 +376,15 @@ pub struct RatingRecord {
 pub struct SnapshotRecord {
     pub model: ModelRecord,
     pub ratings: Vec<RatingRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrendingRecord {
+    pub updated_at: u32,
+    pub patch: String,
+    pub window_start: u32,
+    pub window_end: u32,
+    pub heroes: Vec<RatingRecord>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
