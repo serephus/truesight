@@ -1200,6 +1200,15 @@ pub static HEROES: &[HeroInfo] = &[
         roles: &["Carry", "Escape", "Disabler"],
     },
     HeroInfo {
+        id: 150,
+        name: "npc_dota_hero_bex",
+        localized_name: "Bex & Bogg",
+        icon: "bex",
+        primary_attr: "int",
+        attack_type: "Ranged",
+        roles: &["Support", "Disabler", "Initiator", "Pusher", "Durable"],
+    },
+    HeroInfo {
         id: 155,
         name: "npc_dota_hero_largo",
         localized_name: "Largo",
