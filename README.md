@@ -296,6 +296,8 @@ systemd hardening.
 | `GET /api/health` | Uptime, checkpoint, stored match count, snapshot times |
 | `GET /api/heroes?period=day\|week\|month` | Latest hero leaderboard |
 | `GET /api/trending?period=day\|week\|month&limit=5` | Top rating risers for the frozen period trending list |
+| `GET /api/stats?period=day\|week\|month` | Hourly aggregate game statistics, mode ratios, and hero pick/win rates |
+| `GET /api/stats/heroes/{hero_id}?period=…` | Hourly pick/win-rate series for one hero (Ranked All Pick) |
 | `GET /api/heroes/{hero_id}?period=…&min_games=20` | Hero detail, history, counters |
 
 Hero responses include the anchored `window_start` and `window_end` timestamps.
@@ -305,10 +307,15 @@ period's frozen trending list. The list is updated at most once per period
 (daily/weekly/monthly) or when the patch changes, so it stays stable between
 refreshes. `limit` defaults to 5 and is clamped to 50.
 
+`/api/stats` returns hourly buckets over the anchored period window. Total games
+played and game-mode ratios count all public matches and all `(lobby_type,
+game_mode)` combinations. Average game duration, hero pick rate (picks divided
+by total hero picks), and hero win rate only count Ranked All Pick matches.
+
 The frontend is embedded in the binary (`assets/`), so no Node build step or
-static file deployment is required. The UI has two top-level tabs — **Hero
-strength** (the searchable leaderboard) and **Trending** — with day/week/month
-period sub-tabs, plus a hero detail modal. Hero objects include `localized_name`,
+static file deployment is required. The UI has three top-level tabs — **Hero
+strength** (the searchable leaderboard), **Trending**, and **Game stats** — with
+day/week/month period sub-tabs, plus a hero detail modal. Hero objects include `localized_name`,
 `icon`, `icon_url`, `primary_attr`, `attack_type`, and `roles`, loaded from
 Steam's `IEconDOTA2_570/GetHeroes` endpoint. Hero metadata is refreshed even
 when the match collector is disabled, as long as Steam keys are configured.
@@ -325,7 +332,10 @@ with stored metadata on read. A Steam refresh always takes precedence.
 | `head_samples` | sequence (`u64`) | timestamp (`u64`) | Collector head history, ordered by sequence |
 | `heroes` | hero id (`u16`) | `HeroRow` | Hero metadata from Steam |
 | `hero_matchups_hourly` | `(hour, hero_lo, hero_hi)` | `MatchupCounts` | Cross-team pair counts per hour |
-| `hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Hero wins/games per hour |
+| `hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Hero wins/games per hour (rateable) |
+| `game_stats_hourly` | `hour` | `HourlyGameStats` | All matches, Ranked All Pick duration, and hero picks per hour |
+| `game_modes_hourly` | `(hour, lobby_type, game_mode)` | `u64` | Match count per lobby/game-mode combination per hour |
+| `ranked_hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Ranked All Pick hero picks/wins per hour |
 | `ratings` | `RatingPeriod` | `SnapshotRecord` | Latest rating model + hero leaderboard |
 | `trending` | `RatingPeriod` | `TrendingRecord` | Frozen trending-riser list per period |
 | `rating_history` | `(RatingPeriod, patch, hero_id, computed_at)` | `HistoryRecord` | Rating history per hero |
@@ -347,8 +357,9 @@ replaying a batch after a crash cannot double-count.
   Patch boundaries are approximate to the hour.
 - The API is read-only and unauthenticated. Keep the default localhost bind and
   put nginx in front for public deployments.
-- Steam's sequence endpoint is global; unranked matches are skipped but still
-  advance the checkpoint, so the collector never gets stuck on them.
+- Steam's sequence endpoint is global; unranked/non-All-Pick matches still
+  advance the checkpoint and contribute to aggregate game/mode statistics, but
+  only rated Ranked All Pick matches feed the rating aggregates.
 - Malformed payloads stop the collector without advancing the checkpoint and
   send a Telegram notification when Telegram is configured; fix the parser and
   restart to resume.
@@ -363,9 +374,8 @@ replaying a batch after a crash cannot double-count.
   framework yet. Recreate the database after incompatible schema changes.
 - `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` prunes `rating_history`; the latest
   per-period snapshot is always kept.
-- `TRUESIGHT_AGGREGATE_RETENTION_DAYS` prunes old rows from
-  `hero_matchups_hourly` and `hero_stats_hourly`; pruning runs daily in the
-  ranker and at startup.
+- `TRUESIGHT_AGGREGATE_RETENTION_DAYS` prunes old rows from the hourly
+  aggregate tables; pruning runs daily in the ranker and at startup.
 
 ## Development
 

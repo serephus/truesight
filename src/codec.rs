@@ -1,6 +1,6 @@
 use crate::model::{
-    CollectorState, CollectorStats, HeroRow, HeroStatCounts, HistoryRecord, MatchupCounts,
-    ModelRecord, RatingRecord, SnapshotRecord, TrendingRecord,
+    CollectorState, CollectorStats, HeroRow, HeroStatCounts, HistoryRecord, HourlyGameStats,
+    MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord, TrendingRecord,
 };
 use redb::{TypeName, Value};
 
@@ -275,6 +275,52 @@ impl Value for TrendingRecord {
 
     fn type_name() -> TypeName {
         TypeName::new("truesight::TrendingRecord")
+    }
+}
+
+impl Value for HourlyGameStats {
+    type SelfType<'a>
+        = HourlyGameStats
+    where
+        Self: 'a;
+    type AsBytes<'a>
+        = Vec<u8>
+    where
+        Self: 'a;
+
+    fn fixed_width() -> Option<usize> {
+        Some(32)
+    }
+
+    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+    where
+        Self: 'a,
+    {
+        let mut decoder = Decoder::new(data);
+        let stats = HourlyGameStats {
+            all_matches: decoder.u64(),
+            ranked_ap_matches: decoder.u64(),
+            ranked_ap_duration_secs: decoder.u64(),
+            ranked_ap_hero_picks: decoder.u64(),
+        };
+        decoder.finish();
+        stats
+    }
+
+    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+    where
+        Self: 'b,
+    {
+        let mut encoder = Encoder::new();
+        encoder.u64(value.all_matches);
+        encoder.u64(value.ranked_ap_matches);
+        encoder.u64(value.ranked_ap_duration_secs);
+        encoder.u64(value.ranked_ap_hero_picks);
+        encoder.finish()
+    }
+
+    fn type_name() -> TypeName {
+        TypeName::new("truesight::HourlyGameStats")
     }
 }
 
@@ -630,6 +676,17 @@ mod tests {
         assert_eq!(
             TrendingRecord::from_bytes(&TrendingRecord::as_bytes(&trending)),
             trending
+        );
+
+        let stats = HourlyGameStats {
+            all_matches: 500,
+            ranked_ap_matches: 400,
+            ranked_ap_duration_secs: 400 * 2_400,
+            ranked_ap_hero_picks: 4_000,
+        };
+        assert_eq!(
+            HourlyGameStats::from_bytes(&HourlyGameStats::as_bytes(&stats)),
+            stats
         );
     }
 }

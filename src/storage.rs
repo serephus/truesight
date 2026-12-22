@@ -1,6 +1,7 @@
 use crate::model::{
     CollectorState, CollectorStats, HeadSample, HeroRow, HeroStatCounts, HeroStatRow, HistoryPoint,
-    HistoryRecord, Match, MatchupCounts, MatchupRow, SnapshotRecord, TrendingRecord,
+    HistoryRecord, HourlyGameStats, Match, MatchupCounts, MatchupRow, SnapshotRecord,
+    TrendingRecord,
 };
 use crate::period::RatingPeriod;
 use anyhow::{Context, Result};
@@ -18,6 +19,12 @@ const MATCHUPS_TABLE: TableDefinition<(u32, u16, u16), MatchupCounts> =
     TableDefinition::new("hero_matchups_hourly");
 const HERO_STATS_TABLE: TableDefinition<(u32, u16), HeroStatCounts> =
     TableDefinition::new("hero_stats_hourly");
+const GAME_STATS_TABLE: TableDefinition<u32, HourlyGameStats> =
+    TableDefinition::new("game_stats_hourly");
+const GAME_MODES_TABLE: TableDefinition<(u32, u8, u8), u64> =
+    TableDefinition::new("game_modes_hourly");
+const RANKED_HERO_STATS_TABLE: TableDefinition<(u32, u16), HeroStatCounts> =
+    TableDefinition::new("ranked_hero_stats_hourly");
 const SNAPSHOTS_TABLE: TableDefinition<RatingPeriod, SnapshotRecord> =
     TableDefinition::new("ratings");
 const TRENDING_TABLE: TableDefinition<RatingPeriod, TrendingRecord> =
@@ -90,6 +97,9 @@ impl Store {
             write.open_table(HEROES_TABLE)?;
             write.open_table(MATCHUPS_TABLE)?;
             write.open_table(HERO_STATS_TABLE)?;
+            write.open_table(GAME_STATS_TABLE)?;
+            write.open_table(GAME_MODES_TABLE)?;
+            write.open_table(RANKED_HERO_STATS_TABLE)?;
             write.open_table(SNAPSHOTS_TABLE)?;
             write.open_table(TRENDING_TABLE)?;
             write.open_table(HISTORY_TABLE)?;
@@ -172,7 +182,7 @@ impl Store {
             accumulator.add(game);
         }
         let rated = accumulator.matches as usize;
-        let (matchups, hero_rows) = accumulator.into_rows();
+        let rows = accumulator.into_rows();
 
         let write = self.db.begin_write()?;
         let mut collector_state = {
@@ -197,13 +207,42 @@ impl Store {
 
             {
                 let mut table = write.open_table(MATCHUPS_TABLE)?;
-                for row in &matchups {
+                for row in &rows.matchups {
                     upsert_matchup(&mut table, row)?;
                 }
             }
             {
                 let mut table = write.open_table(HERO_STATS_TABLE)?;
-                for row in &hero_rows {
+                for row in &rows.hero_rows {
+                    upsert_hero_stat(&mut table, row)?;
+                }
+            }
+            {
+                let mut table = write.open_table(GAME_STATS_TABLE)?;
+                for (hour, stats) in &rows.hourly_stats {
+                    let mut total = table
+                        .get(*hour)?
+                        .map(|guard| guard.value())
+                        .unwrap_or_default();
+                    total.add(*stats);
+                    table.insert(*hour, &total)?;
+                }
+            }
+            {
+                let mut table = write.open_table(GAME_MODES_TABLE)?;
+                for (hour, lobby_type, game_mode, games) in &rows.game_modes {
+                    let key = (*hour, *lobby_type, *game_mode);
+                    let total = table
+                        .get(key)?
+                        .map(|guard| guard.value())
+                        .unwrap_or_default()
+                        .saturating_add(*games);
+                    table.insert(key, &total)?;
+                }
+            }
+            {
+                let mut table = write.open_table(RANKED_HERO_STATS_TABLE)?;
+                for row in &rows.ranked_hero_rows {
                     upsert_hero_stat(&mut table, row)?;
                 }
             }
@@ -373,16 +412,32 @@ impl Store {
         let cutoff_hour = cutoff / 3600 * 3600;
         let write = self.db.begin_write()?;
         let removed = {
+            let mut removed = 0u64;
             let mut matchups = write.open_table(MATCHUPS_TABLE)?;
             let before = matchups.len()?;
             matchups.retain_in(..(cutoff_hour, u16::MIN, u16::MIN), |_, _| false)?;
-            let matchup_removed = before.saturating_sub(matchups.len()?);
+            removed = removed.saturating_add(before.saturating_sub(matchups.len()?));
 
             let mut hero_stats = write.open_table(HERO_STATS_TABLE)?;
             let before = hero_stats.len()?;
             hero_stats.retain_in(..(cutoff_hour, u16::MIN), |_, _| false)?;
-            let stat_removed = before.saturating_sub(hero_stats.len()?);
-            matchup_removed.saturating_add(stat_removed)
+            removed = removed.saturating_add(before.saturating_sub(hero_stats.len()?));
+
+            let mut game_stats = write.open_table(GAME_STATS_TABLE)?;
+            let before = game_stats.len()?;
+            game_stats.retain_in(..cutoff_hour, |_, _| false)?;
+            removed = removed.saturating_add(before.saturating_sub(game_stats.len()?));
+
+            let mut game_modes = write.open_table(GAME_MODES_TABLE)?;
+            let before = game_modes.len()?;
+            game_modes.retain_in(..(cutoff_hour, u8::MIN, u8::MIN), |_, _| false)?;
+            removed = removed.saturating_add(before.saturating_sub(game_modes.len()?));
+
+            let mut ranked_hero_stats = write.open_table(RANKED_HERO_STATS_TABLE)?;
+            let before = ranked_hero_stats.len()?;
+            ranked_hero_stats.retain_in(..(cutoff_hour, u16::MIN), |_, _| false)?;
+            removed = removed.saturating_add(before.saturating_sub(ranked_hero_stats.len()?));
+            removed
         };
         write.commit()?;
         Ok(removed)
@@ -439,6 +494,66 @@ impl Store {
                 lo_wins: row.lo_wins.round() as u64,
             })
             .collect())
+    }
+
+    pub fn game_stats_range(
+        &self,
+        since_hour: u32,
+        end_hour: u32,
+    ) -> Result<Vec<(u32, HourlyGameStats)>> {
+        if since_hour > end_hour {
+            return Ok(Vec::new());
+        }
+        let read = self.db.begin_read()?;
+        let table = read.open_table(GAME_STATS_TABLE)?;
+        let mut rows = Vec::new();
+        for entry in table.range(since_hour..=end_hour)? {
+            let (key, value) = entry?;
+            rows.push((key.value(), value.value()));
+        }
+        Ok(rows)
+    }
+
+    pub fn game_modes_range(
+        &self,
+        since_hour: u32,
+        end_hour: u32,
+    ) -> Result<Vec<(u32, u8, u8, u64)>> {
+        if since_hour > end_hour {
+            return Ok(Vec::new());
+        }
+        let read = self.db.begin_read()?;
+        let table = read.open_table(GAME_MODES_TABLE)?;
+        let start = (since_hour, u8::MIN, u8::MIN);
+        let end = (end_hour, u8::MAX, u8::MAX);
+        let mut rows = Vec::new();
+        for entry in table.range(start..=end)? {
+            let (key, value) = entry?;
+            let (hour, lobby_type, game_mode) = key.value();
+            rows.push((hour, lobby_type, game_mode, value.value()));
+        }
+        Ok(rows)
+    }
+
+    pub fn ranked_hero_stats_range(
+        &self,
+        since_hour: u32,
+        end_hour: u32,
+    ) -> Result<Vec<(u32, u16, HeroStatCounts)>> {
+        if since_hour > end_hour {
+            return Ok(Vec::new());
+        }
+        let read = self.db.begin_read()?;
+        let table = read.open_table(RANKED_HERO_STATS_TABLE)?;
+        let start = (since_hour, u16::MIN);
+        let end = (end_hour, u16::MAX);
+        let mut rows = Vec::new();
+        for entry in table.range(start..=end)? {
+            let (key, value) = entry?;
+            let (hour, hero_id) = key.value();
+            rows.push((hour, hero_id, value.value()));
+        }
+        Ok(rows)
     }
 
     pub fn hero_totals(&self, since_hour: u32, end_hour: u32) -> Result<Vec<HeroAggregate>> {
@@ -702,6 +817,40 @@ mod tests {
     }
 
     #[test]
+    fn aggregate_stats_separate_all_matches_from_ranked_ap() {
+        let store = Store::in_memory().unwrap();
+        let ranked = Match::from_value(&fixture_match(1, true)).unwrap();
+        let mut other_value = fixture_match(2, false);
+        other_value["lobby_type"] = json!(0);
+        other_value["game_mode"] = json!(23);
+        other_value["duration"] = json!(1200);
+        let other = Match::from_value(&other_value).unwrap();
+        let hour = ranked.hour();
+        assert_eq!(store.store_games(&[ranked, other], 7, 1_000).unwrap(), 1);
+
+        let stats = store.game_stats_range(hour, hour).unwrap();
+        assert_eq!(stats.len(), 1);
+        let (_, hourly) = stats[0];
+        assert_eq!(hourly.all_matches, 2);
+        assert_eq!(hourly.ranked_ap_matches, 1);
+        assert_eq!(hourly.ranked_ap_duration_secs, 2400);
+        assert_eq!(hourly.ranked_ap_hero_picks, 10);
+
+        let modes = store.game_modes_range(hour, hour).unwrap();
+        assert_eq!(modes, vec![(hour, 0, 23, 1), (hour, 7, 22, 1),]);
+
+        let ranked_heroes = store.ranked_hero_stats_range(hour, hour).unwrap();
+        assert_eq!(ranked_heroes.len(), 10);
+        assert_eq!(
+            ranked_heroes
+                .iter()
+                .map(|(_, _, counts)| counts.games)
+                .sum::<u64>(),
+            10
+        );
+    }
+
+    #[test]
     fn prune_aggregates_removes_only_old_hours() {
         let store = Store::in_memory().unwrap();
         let game = Match::from_value(&fixture_match(1, true)).unwrap();
@@ -713,7 +862,7 @@ mod tests {
         assert_eq!(store.prune_aggregates(20_000).unwrap(), 0);
         assert_eq!(store.weighted_pairs(hour, hour, |_| 1.0).unwrap().len(), 25);
 
-        assert_eq!(store.prune_aggregates(1).unwrap(), 35);
+        assert_eq!(store.prune_aggregates(1).unwrap(), 47);
         assert!(
             store
                 .weighted_pairs(hour, hour, |_| 1.0)

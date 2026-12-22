@@ -1018,8 +1018,7 @@ fn store_batch(store: &Store, values: &[serde_json::Value], cursor: u64) -> Resu
     let mut games = Vec::new();
     for value in values {
         match Match::from_value(value) {
-            Ok(game) if game.is_ranked() => games.push(game),
-            Ok(_) => {}
+            Ok(game) => games.push(game),
             Err(error) => {
                 return Ok(BatchOutcome::ParseError(MatchParseError::new(value, error)));
             }

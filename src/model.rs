@@ -245,22 +245,85 @@ pub struct HeroStatRow {
     pub counts: HeroStatCounts,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HourlyGameStats {
+    pub all_matches: u64,
+    pub ranked_ap_matches: u64,
+    pub ranked_ap_duration_secs: u64,
+    pub ranked_ap_hero_picks: u64,
+}
+
+impl HourlyGameStats {
+    pub fn add(&mut self, other: Self) {
+        self.all_matches = self.all_matches.saturating_add(other.all_matches);
+        self.ranked_ap_matches = self
+            .ranked_ap_matches
+            .saturating_add(other.ranked_ap_matches);
+        self.ranked_ap_duration_secs = self
+            .ranked_ap_duration_secs
+            .saturating_add(other.ranked_ap_duration_secs);
+        self.ranked_ap_hero_picks = self
+            .ranked_ap_hero_picks
+            .saturating_add(other.ranked_ap_hero_picks);
+    }
+}
+
 #[derive(Default)]
 pub struct Accumulator {
     matchups: HashMap<(u32, u16, u16), MatchupCounts>,
     heroes: HashMap<(u32, u16), HeroStatCounts>,
+    hourly_stats: HashMap<u32, HourlyGameStats>,
+    game_modes: HashMap<(u32, u8, u8), u64>,
+    ranked_heroes: HashMap<(u32, u16), HeroStatCounts>,
     pub matches: u64,
+}
+
+pub struct AccumulatedRows {
+    pub matchups: Vec<MatchupRow>,
+    pub hero_rows: Vec<HeroStatRow>,
+    pub hourly_stats: Vec<(u32, HourlyGameStats)>,
+    pub game_modes: Vec<(u32, u8, u8, u64)>,
+    pub ranked_hero_rows: Vec<HeroStatRow>,
 }
 
 impl Accumulator {
     pub fn add(&mut self, game: &Match) {
+        let hour = game.hour();
+        let stats = self.hourly_stats.entry(hour).or_default();
+        stats.all_matches = stats.all_matches.saturating_add(1);
+        let mode_games = self
+            .game_modes
+            .entry((hour, game.lobby_type, game.game_mode))
+            .or_default();
+        *mode_games = mode_games.saturating_add(1);
+
+        let radiant = game.radiant_heroes();
+        let dire = game.dire_heroes();
+
+        if game.is_ranked() {
+            stats.ranked_ap_matches = stats.ranked_ap_matches.saturating_add(1);
+            stats.ranked_ap_duration_secs = stats
+                .ranked_ap_duration_secs
+                .saturating_add(game.duration as u64);
+            for (hero, is_radiant) in radiant
+                .iter()
+                .map(|h| (*h, true))
+                .chain(dire.iter().map(|h| (*h, false)))
+            {
+                stats.ranked_ap_hero_picks = stats.ranked_ap_hero_picks.saturating_add(1);
+                let entry = self.ranked_heroes.entry((hour, hero)).or_default();
+                entry.games = entry.games.saturating_add(1);
+                let won = (is_radiant && game.radiant_win) || (!is_radiant && !game.radiant_win);
+                if won {
+                    entry.wins = entry.wins.saturating_add(1);
+                }
+            }
+        }
+
         if !game.rateable() {
             return;
         }
         self.matches += 1;
-        let hour = game.hour();
-        let radiant = game.radiant_heroes();
-        let dire = game.dire_heroes();
 
         for &r in &radiant {
             for &d in &dire {
@@ -297,7 +360,7 @@ impl Accumulator {
         }
     }
 
-    pub fn into_rows(self) -> (Vec<MatchupRow>, Vec<HeroStatRow>) {
+    pub fn into_rows(self) -> AccumulatedRows {
         let mut matchups: Vec<MatchupRow> = self
             .matchups
             .into_iter()
@@ -310,7 +373,7 @@ impl Accumulator {
             .collect();
         matchups.sort_by_key(|r| (r.hour, r.hero_lo, r.hero_hi));
 
-        let mut heroes: Vec<HeroStatRow> = self
+        let mut hero_rows: Vec<HeroStatRow> = self
             .heroes
             .into_iter()
             .map(|((hour, hero_id), counts)| HeroStatRow {
@@ -319,9 +382,36 @@ impl Accumulator {
                 counts,
             })
             .collect();
-        heroes.sort_by_key(|r| (r.hour, r.hero_id));
+        hero_rows.sort_by_key(|r| (r.hour, r.hero_id));
 
-        (matchups, heroes)
+        let mut hourly_stats: Vec<(u32, HourlyGameStats)> = self.hourly_stats.into_iter().collect();
+        hourly_stats.sort_by_key(|(hour, _)| *hour);
+
+        let mut game_modes: Vec<(u32, u8, u8, u64)> = self
+            .game_modes
+            .into_iter()
+            .map(|((hour, lobby_type, game_mode), games)| (hour, lobby_type, game_mode, games))
+            .collect();
+        game_modes.sort_by_key(|(hour, lobby_type, game_mode, _)| (*hour, *lobby_type, *game_mode));
+
+        let mut ranked_hero_rows: Vec<HeroStatRow> = self
+            .ranked_heroes
+            .into_iter()
+            .map(|((hour, hero_id), counts)| HeroStatRow {
+                hour,
+                hero_id,
+                counts,
+            })
+            .collect();
+        ranked_hero_rows.sort_by_key(|r| (r.hour, r.hero_id));
+
+        AccumulatedRows {
+            matchups,
+            hero_rows,
+            hourly_stats,
+            game_modes,
+            ranked_hero_rows,
+        }
     }
 }
 
@@ -485,7 +575,10 @@ mod tests {
         let mut acc = Accumulator::default();
         acc.add(&game);
         assert_eq!(acc.matches, 1);
-        let (matchups, heroes) = acc.into_rows();
+        let (matchups, heroes) = {
+            let rows = acc.into_rows();
+            (rows.matchups, rows.hero_rows)
+        };
         assert_eq!(matchups.len(), 25);
         assert_eq!(heroes.len(), 10);
         assert!(matchups.iter().all(|m| m.counts.games == 1));

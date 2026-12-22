@@ -1,5 +1,5 @@
 use crate::hero_data;
-use crate::model::{HistoryPoint, ModelRecord, RatingRecord, SnapshotRecord};
+use crate::model::{HistoryPoint, HourlyGameStats, ModelRecord, RatingRecord, SnapshotRecord};
 use crate::period::RatingPeriod;
 use crate::storage::{PairTotal, Store};
 use anyhow::Result;
@@ -41,6 +41,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_TRENDING_LIMIT: usize = 5;
 const MAX_TRENDING_LIMIT: usize = 50;
+const MODE_SERIES_LIMIT: usize = 5;
 const REQUEST_ID_HEADER: &str = "x-request-id";
 static REQUEST_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -104,6 +105,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/heroes", get(heroes))
         .route("/api/trending", get(trending))
+        .route("/api/stats", get(game_stats))
+        .route("/api/stats/heroes/{hero_id}", get(stats_hero))
         .route("/api/heroes/{hero_id}", get(hero_detail))
         .layer(CompressionLayer::new())
         .layer(TimeoutLayer::with_status_code(
@@ -425,6 +428,349 @@ async fn trending(
         window_start: trending.window_start,
         window_end: trending.window_end,
         heroes,
+    }))
+}
+
+#[derive(Serialize)]
+struct GameStatsResponse {
+    period: &'static str,
+    window_start: u32,
+    window_end: u32,
+    total_games: u64,
+    ranked_ap_matches: u64,
+    average_duration_secs: Option<f64>,
+    hours: Vec<GameStatsHour>,
+    game_modes: Vec<GameModeShare>,
+    mode_series: Vec<GameModeSeries>,
+    heroes: Vec<HeroGameStats>,
+}
+
+#[derive(Serialize)]
+struct GameStatsHour {
+    hour: u32,
+    total_games: u64,
+    ranked_ap_matches: u64,
+    average_duration_secs: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct GameModeShare {
+    lobby_type: u8,
+    game_mode: u8,
+    games: u64,
+    share: f64,
+}
+
+#[derive(Serialize)]
+struct GameModeSeries {
+    lobby_type: u8,
+    game_mode: u8,
+    games: u64,
+    share: f64,
+    values: Vec<f64>,
+}
+
+#[derive(Serialize)]
+struct HeroGameStats {
+    hero_id: u16,
+    name: String,
+    localized_name: String,
+    icon: String,
+    icon_url: String,
+    picks: u64,
+    wins: u64,
+    pick_rate: f64,
+    win_rate: f64,
+}
+
+#[derive(Serialize)]
+struct HeroStatsResponse {
+    period: &'static str,
+    hero_id: u16,
+    window_start: u32,
+    window_end: u32,
+    hours: Vec<HeroStatsHour>,
+}
+
+#[derive(Serialize)]
+struct HeroStatsHour {
+    hour: u32,
+    picks: u64,
+    pick_rate: f64,
+    wins: u64,
+    win_rate: Option<f64>,
+}
+
+struct StatsWindow {
+    window_start: u32,
+    window_end: u32,
+    since_hour: u32,
+    end_hour: u32,
+}
+
+fn stats_window(anchor: u32, period: RatingPeriod) -> Option<StatsWindow> {
+    if anchor == 0 {
+        return None;
+    }
+    let window_start = anchor.saturating_sub(period.seconds());
+    Some(StatsWindow {
+        window_start,
+        window_end: anchor,
+        since_hour: window_start / 3600 * 3600,
+        end_hour: anchor / 3600 * 3600,
+    })
+}
+
+fn hour_buckets(since_hour: u32, end_hour: u32) -> Vec<u32> {
+    let mut hours = Vec::new();
+    if since_hour > end_hour {
+        return hours;
+    }
+    let mut hour = since_hour;
+    loop {
+        hours.push(hour);
+        if hour >= end_hour {
+            break;
+        }
+        hour = hour.saturating_add(3600);
+    }
+    hours
+}
+
+async fn game_stats(
+    State(state): State<AppState>,
+    Query(query): Query<PeriodQuery>,
+) -> Result<Json<GameStatsResponse>, ApiError> {
+    let period = parse_period(query.period.as_deref())?;
+    let collector = state.store.load_stats().map_err(ApiError::internal)?;
+    let Some(window) = stats_window(collector.latest_match_time, period) else {
+        return Ok(Json(GameStatsResponse {
+            period: period.as_str(),
+            window_start: 0,
+            window_end: 0,
+            total_games: 0,
+            ranked_ap_matches: 0,
+            average_duration_secs: None,
+            hours: Vec::new(),
+            game_modes: Vec::new(),
+            mode_series: Vec::new(),
+            heroes: Vec::new(),
+        }));
+    };
+
+    let hours = hour_buckets(window.since_hour, window.end_hour);
+    let summaries: HashMap<u32, HourlyGameStats> = state
+        .store
+        .game_stats_range(window.since_hour, window.end_hour)
+        .map_err(ApiError::internal)?
+        .into_iter()
+        .collect();
+    let mode_rows = state
+        .store
+        .game_modes_range(window.since_hour, window.end_hour)
+        .map_err(ApiError::internal)?;
+    let hero_rows = state
+        .store
+        .ranked_hero_stats_range(window.since_hour, window.end_hour)
+        .map_err(ApiError::internal)?;
+
+    let mut total_games = 0u64;
+    let mut ranked_ap_matches = 0u64;
+    let mut ranked_ap_duration = 0u64;
+    let mut hour_points = Vec::with_capacity(hours.len());
+    for hour in &hours {
+        let stats = summaries.get(hour).copied().unwrap_or_default();
+        total_games = total_games.saturating_add(stats.all_matches);
+        ranked_ap_matches = ranked_ap_matches.saturating_add(stats.ranked_ap_matches);
+        ranked_ap_duration = ranked_ap_duration.saturating_add(stats.ranked_ap_duration_secs);
+        hour_points.push(GameStatsHour {
+            hour: *hour,
+            total_games: stats.all_matches,
+            ranked_ap_matches: stats.ranked_ap_matches,
+            average_duration_secs: (stats.ranked_ap_matches > 0)
+                .then(|| stats.ranked_ap_duration_secs as f64 / stats.ranked_ap_matches as f64),
+        });
+    }
+
+    let mut mode_totals: HashMap<(u8, u8), u64> = HashMap::new();
+    let mut mode_hourly: HashMap<(u8, u8), HashMap<u32, u64>> = HashMap::new();
+    for (hour, lobby_type, game_mode, games) in mode_rows {
+        let key = (lobby_type, game_mode);
+        let total = mode_totals.entry(key).or_default();
+        *total = total.saturating_add(games);
+        let hourly = mode_hourly.entry(key).or_default();
+        let value = hourly.entry(hour).or_default();
+        *value = value.saturating_add(games);
+    }
+    let mut game_modes: Vec<GameModeShare> = mode_totals
+        .iter()
+        .map(|(&(lobby_type, game_mode), &games)| GameModeShare {
+            lobby_type,
+            game_mode,
+            games,
+            share: if total_games > 0 {
+                games as f64 / total_games as f64
+            } else {
+                0.0
+            },
+        })
+        .collect();
+    game_modes.sort_by(|a, b| {
+        b.games
+            .cmp(&a.games)
+            .then_with(|| (a.lobby_type, a.game_mode).cmp(&(b.lobby_type, b.game_mode)))
+    });
+    let mode_series = game_modes
+        .iter()
+        .take(MODE_SERIES_LIMIT)
+        .map(|mode| {
+            let key = (mode.lobby_type, mode.game_mode);
+            let values = hour_points
+                .iter()
+                .map(|point| {
+                    if point.total_games == 0 {
+                        0.0
+                    } else {
+                        let games = mode_hourly
+                            .get(&key)
+                            .and_then(|hourly| hourly.get(&point.hour))
+                            .copied()
+                            .unwrap_or(0);
+                        games as f64 / point.total_games as f64
+                    }
+                })
+                .collect();
+            GameModeSeries {
+                lobby_type: mode.lobby_type,
+                game_mode: mode.game_mode,
+                games: mode.games,
+                share: mode.share,
+                values,
+            }
+        })
+        .collect();
+
+    let mut hero_totals: HashMap<u16, (u64, u64)> = HashMap::new();
+    for (_, hero_id, counts) in hero_rows {
+        let entry = hero_totals.entry(hero_id).or_default();
+        entry.0 = entry.0.saturating_add(counts.games);
+        entry.1 = entry.1.saturating_add(counts.wins);
+    }
+    let total_picks: u64 = hero_totals.values().map(|(picks, _)| *picks).sum();
+    let meta = hero_meta(&state).await;
+    let mut heroes: Vec<HeroGameStats> = hero_totals
+        .into_iter()
+        .map(|(hero_id, (picks, wins))| {
+            let hero = meta.get(&hero_id);
+            let icon = hero.map(|m| m.icon.clone()).unwrap_or_default();
+            let localized_name = hero
+                .map(|m| m.localized_name.clone())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| format!("#{hero_id}"));
+            HeroGameStats {
+                hero_id,
+                name: hero.map(|m| m.name.clone()).unwrap_or_default(),
+                localized_name,
+                icon_url: icon_url(&icon),
+                icon,
+                picks,
+                wins,
+                pick_rate: if total_picks > 0 {
+                    picks as f64 / total_picks as f64
+                } else {
+                    0.0
+                },
+                win_rate: if picks > 0 {
+                    wins as f64 / picks as f64
+                } else {
+                    0.0
+                },
+            }
+        })
+        .collect();
+    heroes.sort_by(|a, b| {
+        b.picks
+            .cmp(&a.picks)
+            .then_with(|| a.hero_id.cmp(&b.hero_id))
+    });
+
+    Ok(Json(GameStatsResponse {
+        period: period.as_str(),
+        window_start: window.window_start,
+        window_end: window.window_end,
+        total_games,
+        ranked_ap_matches,
+        average_duration_secs: (ranked_ap_matches > 0)
+            .then(|| ranked_ap_duration as f64 / ranked_ap_matches as f64),
+        hours: hour_points,
+        game_modes,
+        mode_series,
+        heroes,
+    }))
+}
+
+async fn stats_hero(
+    State(state): State<AppState>,
+    Path(hero_id): Path<u16>,
+    Query(query): Query<PeriodQuery>,
+) -> Result<Json<HeroStatsResponse>, ApiError> {
+    let period = parse_period(query.period.as_deref())?;
+    let collector = state.store.load_stats().map_err(ApiError::internal)?;
+    let Some(window) = stats_window(collector.latest_match_time, period) else {
+        return Ok(Json(HeroStatsResponse {
+            period: period.as_str(),
+            hero_id,
+            window_start: 0,
+            window_end: 0,
+            hours: Vec::new(),
+        }));
+    };
+
+    let hours = hour_buckets(window.since_hour, window.end_hour);
+    let summaries: HashMap<u32, HourlyGameStats> = state
+        .store
+        .game_stats_range(window.since_hour, window.end_hour)
+        .map_err(ApiError::internal)?
+        .into_iter()
+        .collect();
+    let hero_rows = state
+        .store
+        .ranked_hero_stats_range(window.since_hour, window.end_hour)
+        .map_err(ApiError::internal)?;
+    let counts: HashMap<u32, (u64, u64)> = hero_rows
+        .into_iter()
+        .filter(|(_, row_hero_id, _)| *row_hero_id == hero_id)
+        .map(|(hour, _, counts)| (hour, (counts.games, counts.wins)))
+        .collect();
+
+    let points = hours
+        .into_iter()
+        .map(|hour| {
+            let (picks, wins) = counts.get(&hour).copied().unwrap_or_default();
+            let total_picks = summaries
+                .get(&hour)
+                .map(|stats| stats.ranked_ap_hero_picks)
+                .unwrap_or(0);
+            HeroStatsHour {
+                hour,
+                picks,
+                pick_rate: if total_picks > 0 {
+                    picks as f64 / total_picks as f64
+                } else {
+                    0.0
+                },
+                wins,
+                win_rate: (picks > 0).then(|| wins as f64 / picks as f64),
+            }
+        })
+        .collect();
+
+    Ok(Json(HeroStatsResponse {
+        period: period.as_str(),
+        hero_id,
+        window_start: window.window_start,
+        window_end: window.window_end,
+        hours: points,
     }))
 }
 

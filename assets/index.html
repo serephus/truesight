@@ -20,6 +20,7 @@
   <nav class="view-tabs" id="views" aria-label="Views">
     <button class="view-tab active" type="button" data-view="strength">Hero strength</button>
     <button class="view-tab" type="button" data-view="trending">Trending</button>
+    <button class="view-tab" type="button" data-view="stats">Game stats</button>
   </nav>
 
   <nav class="toolbar">
@@ -60,6 +61,45 @@
       <h1 class="page-title">Trending heroes <span class="title-period" id="trending-period">today</span></h1>
       <div class="summary" id="trending-summary"></div>
       <div id="trending-cards" class="trending-cards"></div>
+    </section>
+
+    <section id="view-stats" class="view" hidden>
+      <h1 class="page-title">Aggregate game statistics</h1>
+      <div class="summary" id="stats-summary"></div>
+      <div class="stat-grid">
+        <article class="chart-card">
+          <h2>Total games played <small>all matches</small></h2>
+          <div id="chart-total-games" class="chart-box"></div>
+        </article>
+        <article class="chart-card">
+          <h2>Average game duration <small>Ranked All Pick</small></h2>
+          <div id="chart-avg-duration" class="chart-box"></div>
+        </article>
+        <article class="chart-card chart-wide">
+          <h2>Game mode ratio <small>share per hour · all matches</small></h2>
+          <div id="chart-game-modes" class="chart-box"></div>
+          <div id="game-mode-legend" class="chart-legend"></div>
+          <div id="game-mode-breakdown" class="mode-breakdown"></div>
+        </article>
+        <article class="chart-card chart-wide">
+          <div class="chart-head">
+            <h2>Hero rates <small>Ranked All Pick</small></h2>
+            <label class="hero-select-wrap">Hero
+              <select id="stat-hero"></select>
+            </label>
+          </div>
+          <div class="stat-split">
+            <div>
+              <h3>Pick rate <small>of all hero picks</small></h3>
+              <div id="chart-hero-pick" class="chart-box"></div>
+            </div>
+            <div>
+              <h3>Win rate</h3>
+              <div id="chart-hero-win" class="chart-box"></div>
+            </div>
+          </div>
+        </article>
+      </div>
     </section>
   </main>
 
