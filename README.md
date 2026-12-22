@@ -305,18 +305,21 @@ with stored metadata on read. A Steam refresh always takes precedence.
 
 ## redb tables
 
-| Table | Key | Purpose |
-|---|---|---|
-| `state` | string | Collector cursor, head history, match counts |
-| `heroes` | hero id | Hero metadata from Steam |
-| `hero_matchups_hourly` | `(hour, hero_lo, hero_hi)` | Cross-team pair counts per hour |
-| `hero_stats_hourly` | `(hour, hero_id)` | Hero wins/games per hour |
-| `ratings` | period | Latest rating model + hero leaderboard |
-| `rating_history` | `(period, patch, hero_id, computed_at)` | Rating history per hero |
+| Table | Key | Value | Purpose |
+|---|---|---|---|
+| `state` | string | JSON bytes | Collector cursor, head history, match counts |
+| `heroes` | hero id (`u16`) | `HeroRow` | Hero metadata from Steam |
+| `hero_matchups_hourly` | `(hour, hero_lo, hero_hi)` | `MatchupCounts` | Cross-team pair counts per hour |
+| `hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Hero wins/games per hour |
+| `ratings` | `RatingPeriod` | `SnapshotRecord` | Latest rating model + hero leaderboard |
+| `rating_history` | `(RatingPeriod, patch, hero_id, computed_at)` | `HistoryPoint` | Rating history per hero |
 
-All values are JSON-encoded bytes. Collector batches update the hourly
-aggregates, checkpoint, and stats in a single write transaction, so replaying a
-batch after a crash cannot double-count.
+Structured values implement redb's `Value` trait with a compact little-endian
+binary encoding; `RatingPeriod` implements both `Value` and `Key` as a
+one-byte enum discriminant. The `state` table keeps JSON-encoded bytes because
+its keys hold heterogeneous metadata values. Collector batches update the
+hourly aggregates, checkpoint, and stats in a single write transaction, so
+replaying a batch after a crash cannot double-count.
 
 ## Operational notes
 

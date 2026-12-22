@@ -1,6 +1,6 @@
 use crate::config::RankerConfig;
 use crate::model::{ModelRecord, RatingRecord, SnapshotRecord};
-use crate::period::Period;
+use crate::period::RatingPeriod;
 use crate::rating::{self, FitOptions, HeroCounts, PairCounts};
 use crate::storage::Store;
 use anyhow::Result;
@@ -45,7 +45,7 @@ pub async fn run(
                 }
                 match latest_match_time(&store) {
                     Ok(Some(anchor)) => {
-                        for period in Period::ALL {
+                        for period in RatingPeriod::ALL {
                             if let Err(error) = rank_period(&store, &cfg, period, anchor) {
                                 warn!(error = %format!("{error:#}"), period = period.as_str(), "ranking failed");
                             }
@@ -61,7 +61,7 @@ pub async fn run(
     Ok(())
 }
 
-fn rank_period(store: &Store, cfg: &RankerConfig, period: Period, anchor: u32) -> Result<()> {
+fn rank_period(store: &Store, cfg: &RankerConfig, period: RatingPeriod, anchor: u32) -> Result<()> {
     let now = now().max(anchor);
     let Some((window_start, window_end)) =
         window_bounds(period, anchor, cfg.patch.as_ref().map(|patch| patch.start))
@@ -208,7 +208,11 @@ fn rank_period(store: &Store, cfg: &RankerConfig, period: Period, anchor: u32) -
     Ok(())
 }
 
-fn window_bounds(period: Period, anchor: u32, patch_start: Option<u32>) -> Option<(u32, u32)> {
+fn window_bounds(
+    period: RatingPeriod,
+    anchor: u32,
+    patch_start: Option<u32>,
+) -> Option<(u32, u32)> {
     if anchor == 0 {
         return None;
     }
@@ -261,7 +265,7 @@ mod tests {
     fn day_window_ends_at_the_anchor() {
         let anchor = 1_800_000_000;
         assert_eq!(
-            window_bounds(Period::Day, anchor, None),
+            window_bounds(RatingPeriod::Day, anchor, None),
             Some((anchor - 86_400, anchor))
         );
     }
@@ -271,7 +275,7 @@ mod tests {
         let anchor = 1_800_000_000;
         let patch_start = anchor - 3_600;
         assert_eq!(
-            window_bounds(Period::Day, anchor, Some(patch_start)),
+            window_bounds(RatingPeriod::Day, anchor, Some(patch_start)),
             Some((patch_start, anchor))
         );
     }
@@ -279,13 +283,16 @@ mod tests {
     #[test]
     fn patch_at_or_after_the_anchor_skips_ranking() {
         let anchor = 1_800_000_000;
-        assert_eq!(window_bounds(Period::Day, anchor, Some(anchor)), None);
-        assert_eq!(window_bounds(Period::Day, anchor, Some(anchor + 1)), None);
+        assert_eq!(window_bounds(RatingPeriod::Day, anchor, Some(anchor)), None);
+        assert_eq!(
+            window_bounds(RatingPeriod::Day, anchor, Some(anchor + 1)),
+            None
+        );
     }
 
     #[test]
     fn empty_anchor_skips_ranking() {
-        assert_eq!(window_bounds(Period::Day, 0, None), None);
+        assert_eq!(window_bounds(RatingPeriod::Day, 0, None), None);
     }
 
     fn model(patch: &str, window_start: u32, window_end: u32) -> ModelRecord {

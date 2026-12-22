@@ -1,3 +1,4 @@
+mod codec;
 mod collector;
 mod config;
 mod hero_data;

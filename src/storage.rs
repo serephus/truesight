@@ -2,7 +2,7 @@ use crate::model::{
     CollectorStats, HeroRow, HeroStatCounts, HeroStatRow, HistoryPoint, Match, MatchupCounts,
     MatchupRow, SnapshotRecord,
 };
-use crate::period::Period;
+use crate::period::RatingPeriod;
 use anyhow::{Context, Result};
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Serialize, de::DeserializeOwned};
@@ -12,13 +12,14 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const STATE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("state");
-const HEROES_TABLE: TableDefinition<u16, &[u8]> = TableDefinition::new("heroes");
-const MATCHUPS_TABLE: TableDefinition<(u32, u16, u16), &[u8]> =
+const HEROES_TABLE: TableDefinition<u16, HeroRow> = TableDefinition::new("heroes");
+const MATCHUPS_TABLE: TableDefinition<(u32, u16, u16), MatchupCounts> =
     TableDefinition::new("hero_matchups_hourly");
-const HERO_STATS_TABLE: TableDefinition<(u32, u16), &[u8]> =
+const HERO_STATS_TABLE: TableDefinition<(u32, u16), HeroStatCounts> =
     TableDefinition::new("hero_stats_hourly");
-const SNAPSHOTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("ratings");
-const HISTORY_TABLE: TableDefinition<(&str, &str, u16, u32), &[u8]> =
+const SNAPSHOTS_TABLE: TableDefinition<RatingPeriod, SnapshotRecord> =
+    TableDefinition::new("ratings");
+const HISTORY_TABLE: TableDefinition<(RatingPeriod, &str, u16, u32), HistoryPoint> =
     TableDefinition::new("rating_history");
 
 const LAST_SEQ_KEY: &str = "last_seq";
@@ -185,7 +186,7 @@ impl Store {
         let mut heroes = Vec::new();
         for entry in table.iter()? {
             let (_, value) = entry?;
-            heroes.push(decode(value.value())?);
+            heroes.push(value.value());
         }
         Ok(heroes)
     }
@@ -198,8 +199,7 @@ impl Store {
         {
             let mut table = write.open_table(HEROES_TABLE)?;
             for hero in heroes {
-                let bytes = encode(hero)?;
-                table.insert(hero.hero_id, bytes.as_slice())?;
+                table.insert(hero.hero_id, hero)?;
             }
         }
         write.commit()?;
@@ -212,11 +212,11 @@ impl Store {
         Ok(table.len()?)
     }
 
-    pub fn load_snapshot(&self, period: Period) -> Result<Option<SnapshotRecord>> {
+    pub fn load_snapshot(&self, period: RatingPeriod) -> Result<Option<SnapshotRecord>> {
         let read = self.db.begin_read()?;
         let table = read.open_table(SNAPSHOTS_TABLE)?;
-        match table.get(period.as_str())? {
-            Some(guard) => Ok(Some(decode(guard.value())?)),
+        match table.get(period)? {
+            Some(guard) => Ok(Some(guard.value())),
             None => Ok(None),
         }
     }
@@ -227,19 +227,20 @@ impl Store {
         let mut rankings = HashMap::new();
         for entry in table.iter()? {
             let (key, value) = entry?;
-            let snapshot: SnapshotRecord = decode(value.value())?;
-            rankings.insert(key.value().to_owned(), snapshot.model.computed_at);
+            let snapshot = value.value();
+            rankings.insert(key.value().as_str().to_owned(), snapshot.model.computed_at);
         }
         Ok(rankings)
     }
 
     pub fn save_snapshot(&self, snapshot: &SnapshotRecord) -> Result<()> {
         let model = &snapshot.model;
-        let snapshot_bytes = encode(snapshot)?;
+        let period = RatingPeriod::parse(&model.period)
+            .with_context(|| format!("invalid rating period '{}'", model.period))?;
         let write = self.db.begin_write()?;
         {
             let mut table = write.open_table(SNAPSHOTS_TABLE)?;
-            table.insert(model.period.as_str(), snapshot_bytes.as_slice())?;
+            table.insert(period, snapshot)?;
         }
         {
             let mut table = write.open_table(HISTORY_TABLE)?;
@@ -251,14 +252,13 @@ impl Store {
                     games: rating.games,
                     wins: rating.wins,
                 };
-                let bytes = encode(&point)?;
                 let key = (
-                    model.period.as_str(),
+                    period,
                     model.patch.as_str(),
                     rating.hero_id,
                     model.computed_at,
                 );
-                table.insert(key, bytes.as_slice())?;
+                table.insert(key, &point)?;
             }
         }
         write.commit()?;
@@ -267,7 +267,7 @@ impl Store {
 
     pub fn load_history(
         &self,
-        period: Period,
+        period: RatingPeriod,
         patch: &str,
         hero_id: u16,
         up_to: u32,
@@ -275,12 +275,12 @@ impl Store {
     ) -> Result<Vec<HistoryPoint>> {
         let read = self.db.begin_read()?;
         let table = read.open_table(HISTORY_TABLE)?;
-        let start = (period.as_str(), patch, hero_id, 0u32);
-        let end = (period.as_str(), patch, hero_id, up_to);
+        let start = (period, patch, hero_id, 0u32);
+        let end = (period, patch, hero_id, up_to);
         let mut points = Vec::new();
         for entry in table.range(start..=end)?.rev().take(limit) {
             let (_, value) = entry?;
-            points.push(decode::<HistoryPoint>(value.value())?);
+            points.push(value.value());
         }
         points.reverse();
         Ok(points)
@@ -301,11 +301,11 @@ impl Store {
                 let (key, _) = entry?;
                 let (period, patch, hero_id, computed_at) = key.value();
                 if computed_at < cutoff {
-                    stale.push((period.to_owned(), patch.to_owned(), hero_id, computed_at));
+                    stale.push((period, patch.to_owned(), hero_id, computed_at));
                 }
             }
             for (period, patch, hero_id, computed_at) in stale {
-                let key = (period.as_str(), patch.as_str(), hero_id, computed_at);
+                let key = (period, patch.as_str(), hero_id, computed_at);
                 if table.remove(key)?.is_some() {
                     removed += 1;
                 }
@@ -335,7 +335,7 @@ impl Store {
         for entry in table.range(start..=end)? {
             let (key, value) = entry?;
             let (hour, hero_lo, hero_hi) = key.value();
-            let counts: MatchupCounts = decode(value.value())?;
+            let counts = value.value();
             let weight = weight(hour);
             let aggregate = totals.entry((hero_lo, hero_hi)).or_insert(PairAggregate {
                 hero_lo,
@@ -380,7 +380,7 @@ impl Store {
         for entry in table.range(start..=end)? {
             let (key, value) = entry?;
             let (_, hero_id) = key.value();
-            let counts: HeroStatCounts = decode(value.value())?;
+            let counts = value.value();
             let aggregate = totals.entry(hero_id).or_default();
             aggregate.0 = aggregate.0.saturating_add(counts.games);
             aggregate.1 = aggregate.1.saturating_add(counts.wins);
@@ -398,12 +398,12 @@ impl Store {
     }
 }
 
-fn upsert_matchup(table: &mut redb::Table<(u32, u16, u16), &[u8]>, row: &MatchupRow) -> Result<()> {
+fn upsert_matchup(
+    table: &mut redb::Table<(u32, u16, u16), MatchupCounts>,
+    row: &MatchupRow,
+) -> Result<()> {
     let key = (row.hour, row.hero_lo, row.hero_hi);
-    let existing = match table.get(key)? {
-        Some(guard) => Some(decode::<MatchupCounts>(guard.value())?),
-        None => None,
-    };
+    let existing = table.get(key)?.map(|guard| guard.value());
     let counts = match existing {
         Some(mut counts) => {
             counts.add(row.counts);
@@ -411,17 +411,16 @@ fn upsert_matchup(table: &mut redb::Table<(u32, u16, u16), &[u8]>, row: &Matchup
         }
         None => row.counts,
     };
-    let bytes = encode(&counts)?;
-    table.insert(key, bytes.as_slice())?;
+    table.insert(key, &counts)?;
     Ok(())
 }
 
-fn upsert_hero_stat(table: &mut redb::Table<(u32, u16), &[u8]>, row: &HeroStatRow) -> Result<()> {
+fn upsert_hero_stat(
+    table: &mut redb::Table<(u32, u16), HeroStatCounts>,
+    row: &HeroStatRow,
+) -> Result<()> {
     let key = (row.hour, row.hero_id);
-    let existing = match table.get(key)? {
-        Some(guard) => Some(decode::<HeroStatCounts>(guard.value())?),
-        None => None,
-    };
+    let existing = table.get(key)?.map(|guard| guard.value());
     let counts = match existing {
         Some(mut counts) => {
             counts.add(row.counts);
@@ -429,8 +428,7 @@ fn upsert_hero_stat(table: &mut redb::Table<(u32, u16), &[u8]>, row: &HeroStatRo
         }
         None => row.counts,
     };
-    let bytes = encode(&counts)?;
-    table.insert(key, bytes.as_slice())?;
+    table.insert(key, &counts)?;
     Ok(())
 }
 
@@ -539,7 +537,7 @@ mod tests {
             ratings: vec![rating.clone()],
         };
         store.save_snapshot(&snapshot).unwrap();
-        let loaded = store.load_snapshot(Period::Day).unwrap().unwrap();
+        let loaded = store.load_snapshot(RatingPeriod::Day).unwrap().unwrap();
         assert_eq!(loaded.model.computed_at, 2_000);
         assert_eq!(loaded.ratings[0].hero_id, 7);
         assert_eq!(store.snapshot_times().unwrap().get("day"), Some(&2_000));
@@ -557,13 +555,13 @@ mod tests {
             })
             .unwrap();
         let history = store
-            .load_history(Period::Day, "7.40", 7, 2_300, 168)
+            .load_history(RatingPeriod::Day, "7.40", 7, 2_300, 168)
             .unwrap();
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].computed_at, 2_000);
         assert_eq!(history[1].rating, 1_560.0);
         let recent = store
-            .load_history(Period::Day, "7.40", 7, 2_300, 1)
+            .load_history(RatingPeriod::Day, "7.40", 7, 2_300, 1)
             .unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].computed_at, 2_300);

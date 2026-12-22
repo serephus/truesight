@@ -1,6 +1,6 @@
 use crate::hero_data;
 use crate::model::{HistoryPoint, ModelRecord, RatingRecord, SnapshotRecord};
-use crate::period::Period;
+use crate::period::RatingPeriod;
 use crate::storage::{PairTotal, Store};
 use anyhow::Result;
 use axum::{
@@ -46,7 +46,7 @@ static REQUEST_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct AppState {
     pub store: Store,
     pub started_at: u32,
-    cache: Arc<RwLock<HashMap<Period, CachedPairs>>>,
+    cache: Arc<RwLock<HashMap<RatingPeriod, CachedPairs>>>,
     meta_cache: Arc<RwLock<Option<CachedHeroMeta>>>,
 }
 
@@ -311,7 +311,10 @@ fn hero_dto(row: RatingRecord, meta: Option<&HeroMeta>) -> HeroDto {
     }
 }
 
-fn load_snapshot(state: &AppState, period: Period) -> Result<Option<SnapshotRecord>, ApiError> {
+fn load_snapshot(
+    state: &AppState,
+    period: RatingPeriod,
+) -> Result<Option<SnapshotRecord>, ApiError> {
     state
         .store
         .load_snapshot(period)
@@ -494,7 +497,7 @@ fn effective_window_end(model: &ModelRecord) -> u32 {
 
 async fn pair_rows(
     state: &AppState,
-    period: Period,
+    period: RatingPeriod,
     window_start: u32,
     window_end: u32,
 ) -> Result<Vec<PairTotal>, ApiError> {
@@ -623,9 +626,10 @@ async fn hero_meta(state: &AppState) -> Arc<HashMap<u16, HeroMeta>> {
     meta
 }
 
-fn parse_period(value: Option<&str>) -> Result<Period, ApiError> {
+fn parse_period(value: Option<&str>) -> Result<RatingPeriod, ApiError> {
     let value = value.unwrap_or("day");
-    Period::parse(value).ok_or_else(|| ApiError::bad_request("period must be day, week, or month"))
+    RatingPeriod::parse(value)
+        .ok_or_else(|| ApiError::bad_request("period must be day, week, or month"))
 }
 
 #[derive(Debug)]
