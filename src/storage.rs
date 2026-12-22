@@ -63,7 +63,7 @@ pub struct HeroAggregate {
 }
 
 impl Store {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>, cache_bytes: usize) -> Result<Self> {
         let path = path.as_ref();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -72,7 +72,9 @@ impl Store {
                 format!("failed to create database directory {}", parent.display())
             })?;
         }
-        let db = Database::create(path)
+        let db = Database::builder()
+            .set_cache_size(cache_bytes)
+            .create(path)
             .with_context(|| format!("failed to open redb database {}", path.display()))?;
         let store = Self { db: Arc::new(db) };
         store.initialize()?;
@@ -82,6 +84,7 @@ impl Store {
     #[cfg(test)]
     pub fn in_memory() -> Result<Self> {
         let db = Database::builder()
+            .set_cache_size(8 * 1024 * 1024)
             .create_with_backend(redb::backends::InMemoryBackend::new())
             .context("failed to create in-memory redb database")?;
         let store = Self { db: Arc::new(db) };

@@ -46,6 +46,7 @@ async fn main() -> Result<()> {
         build_date = env!("TRUESIGHT_BUILD_DATE"),
         bind = %cfg.bind,
         db_path = %cfg.db_path.display(),
+        db_cache_mb = cfg.db_cache_mb,
         patch = cfg.ranker.patch.as_ref().map(|p| p.name.as_str()).unwrap_or(""),
         keys = cfg.steam.keys.len(),
         snapshot_retention_days = cfg.snapshot_retention_days,
@@ -53,7 +54,9 @@ async fn main() -> Result<()> {
         "starting truesight"
     );
 
-    let store = Store::open(&cfg.db_path)?;
+    let db_cache_bytes = usize::try_from(cfg.db_cache_mb.saturating_mul(1024 * 1024))
+        .context("TRUESIGHT_DB_CACHE_MB is too large")?;
+    let store = Store::open(&cfg.db_path, db_cache_bytes)?;
     if let Err(error) = store.prune_history(cfg.snapshot_retention_days) {
         warn!(error = %format!("{error:#}"), "failed to prune old rating history");
     }

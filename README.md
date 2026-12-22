@@ -153,6 +153,7 @@ Everything is environment-driven (no CLI flags).
 | `TRUESIGHT_BIND` | `127.0.0.1:8080` | HTTP listen address |
 | `TRUESIGHT_LOG` / `RUST_LOG` | `info,truesight=debug` | tracing filter |
 | `TRUESIGHT_DB_PATH` | `truesight.redb` | redb database file path |
+| `TRUESIGHT_DB_CACHE_MB` | `64` | redb cache budget in MiB (redb's default is 1024) |
 | `TRUESIGHT_STEAM_API_KEYS` | — | Comma/whitespace-separated keys |
 | `TRUESIGHT_STEAM_API_KEYS_FILE` | — | File containing keys |
 | `TRUESIGHT_STEAM_BASE_URL` | `https://api.steampowered.com` | Override for tests |
@@ -350,6 +351,8 @@ replaying a batch after a crash cannot double-count.
 
 ## Operational notes
 
+- redb defaults to a 1 GiB cache; Truesight caps it at 64 MiB by default
+  (`TRUESIGHT_DB_CACHE_MB`) to keep memory usage predictable.
 - A full ranked stream is roughly 1M matches/day. Hourly pre-aggregation keeps
   rating fits cheap: a month fit scans a few million aggregate rows instead of
   raw match payloads.

@@ -67,6 +67,12 @@ in
       description = "Tracing filter (`RUST_LOG` syntax).";
     };
 
+    dbCacheMb = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 64;
+      description = "redb page cache budget in MiB. redb's own default is 1024 MiB.";
+    };
+
     steamApiKeysFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -293,6 +299,7 @@ in
             "TRUESIGHT_BIND=${cfg.bind}:${toString cfg.port}"
             "TRUESIGHT_LOG=${cfg.logLevel}"
             "TRUESIGHT_DB_PATH=/var/lib/truesight/truesight.redb"
+            "TRUESIGHT_DB_CACHE_MB=${toString cfg.dbCacheMb}"
             "TRUESIGHT_COLLECTOR_ENABLED=${bool cfg.collector.enable}"
             "TRUESIGHT_POLL_INTERVAL_MS=${toString cfg.collector.pollIntervalMs}"
             "TRUESIGHT_MIN_POLL_INTERVAL_MS=${toString cfg.collector.minPollIntervalMs}"

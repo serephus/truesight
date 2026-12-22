@@ -13,6 +13,7 @@ pub struct Config {
     pub bind: SocketAddr,
     pub log: String,
     pub db_path: PathBuf,
+    pub db_cache_mb: u64,
     pub steam: SteamConfig,
     pub collector: CollectorConfig,
     pub ranker: RankerConfig,
@@ -101,6 +102,7 @@ impl Config {
         let db_path = PathBuf::from(
             env_string("TRUESIGHT_DB_PATH").unwrap_or_else(|| "truesight.redb".into()),
         );
+        let db_cache_mb = env_u64("TRUESIGHT_DB_CACHE_MB", 64)?;
 
         let keys = read_keys()?;
         let collector_enabled = env_bool("TRUESIGHT_COLLECTOR_ENABLED", true)?;
@@ -177,6 +179,7 @@ impl Config {
                 .or_else(|| env_string("RUST_LOG"))
                 .unwrap_or_else(|| DEFAULT_LOG.into()),
             db_path,
+            db_cache_mb,
             steam,
             collector: CollectorConfig {
                 enabled: collector_enabled,
