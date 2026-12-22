@@ -596,11 +596,11 @@ async fn hero_meta(state: &AppState) -> Arc<HashMap<u16, HeroMeta>> {
     let mut heroes = fallback_hero_meta();
     match state.store.load_heroes() {
         Ok(rows) => {
-            for row in rows {
+            for (hero_id, row) in rows {
                 merge_hero_meta(
                     &mut heroes,
                     HeroMeta {
-                        hero_id: row.hero_id,
+                        hero_id,
                         name: row.name,
                         localized_name: row.localized_name,
                         icon: row.icon,
@@ -711,7 +711,6 @@ mod tests {
     fn old_models_fall_back_to_computed_at_as_window_end() {
         let model = ModelRecord {
             computed_at: 2_000,
-            period: "day".into(),
             patch: "7.40".into(),
             window_start: 1_000,
             window_end: 0,

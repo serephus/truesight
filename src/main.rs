@@ -49,12 +49,16 @@ async fn main() -> Result<()> {
         patch = cfg.ranker.patch.as_ref().map(|p| p.name.as_str()).unwrap_or(""),
         keys = cfg.steam.keys.len(),
         snapshot_retention_days = cfg.snapshot_retention_days,
+        aggregate_retention_days = cfg.aggregate_retention_days,
         "starting truesight"
     );
 
     let store = Store::open(&cfg.db_path)?;
     if let Err(error) = store.prune_history(cfg.snapshot_retention_days) {
         warn!(error = %format!("{error:#}"), "failed to prune old rating history");
+    }
+    if let Err(error) = store.prune_aggregates(cfg.aggregate_retention_days) {
+        warn!(error = %format!("{error:#}"), "failed to prune old hourly aggregates");
     }
     if let Err(error) = heroes::seed_fallback(&store) {
         warn!(error = %format!("{error:#}"), "failed to seed hardcoded hero metadata; web will use the built-in fallback");
@@ -94,6 +98,7 @@ async fn main() -> Result<()> {
             store.clone(),
             cfg.ranker.clone(),
             cfg.snapshot_retention_days,
+            cfg.aggregate_retention_days,
             ct.clone(),
         ));
     } else {

@@ -185,6 +185,14 @@ in
       '';
     };
 
+    aggregateRetentionDays = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 90;
+      description = ''
+        Delete hourly match aggregates older than this many days. 0 keeps aggregates forever.
+      '';
+    };
+
     environment = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
@@ -297,6 +305,7 @@ in
             "TRUESIGHT_REGULARIZATION=${toString cfg.ranker.lambda}"
             "TRUESIGHT_MIN_RATED_GAMES=${toString cfg.ranker.minGames}"
             "TRUESIGHT_SNAPSHOT_RETENTION_DAYS=${toString cfg.snapshotRetentionDays}"
+            "TRUESIGHT_AGGREGATE_RETENTION_DAYS=${toString cfg.aggregateRetentionDays}"
           ]
           ++ lib.optional (cfg.collector.startSeq != null)
             "TRUESIGHT_START_SEQ=${toString cfg.collector.startSeq}"

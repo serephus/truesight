@@ -1,5 +1,6 @@
 use crate::model::{
-    HeroRow, HeroStatCounts, HistoryPoint, MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord,
+    CollectorState, CollectorStats, HeroRow, HeroStatCounts, HistoryRecord, MatchupCounts,
+    ModelRecord, RatingRecord, SnapshotRecord,
 };
 use redb::{TypeName, Value};
 
@@ -23,7 +24,6 @@ impl Value for HeroRow {
     {
         let mut decoder = Decoder::new(data);
         let row = HeroRow {
-            hero_id: decoder.u16(),
             name: decoder.string(),
             localized_name: decoder.string(),
             icon: decoder.string(),
@@ -41,7 +41,6 @@ impl Value for HeroRow {
         Self: 'b,
     {
         let mut encoder = Encoder::new();
-        encoder.u16(value.hero_id);
         encoder.string(&value.name);
         encoder.string(&value.localized_name);
         encoder.string(&value.icon);
@@ -185,9 +184,9 @@ impl Value for SnapshotRecord {
     }
 }
 
-impl Value for HistoryPoint {
+impl Value for HistoryRecord {
     type SelfType<'a>
-        = HistoryPoint
+        = HistoryRecord
     where
         Self: 'a;
     type AsBytes<'a>
@@ -196,7 +195,7 @@ impl Value for HistoryPoint {
         Self: 'a;
 
     fn fixed_width() -> Option<usize> {
-        Some(36)
+        Some(32)
     }
 
     fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
@@ -204,15 +203,14 @@ impl Value for HistoryPoint {
         Self: 'a,
     {
         let mut decoder = Decoder::new(data);
-        let point = HistoryPoint {
-            computed_at: decoder.u32(),
+        let record = HistoryRecord {
             rating: decoder.f64(),
             rating_se: decoder.f64(),
             games: decoder.u64(),
             wins: decoder.u64(),
         };
         decoder.finish();
-        point
+        record
     }
 
     fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
@@ -220,7 +218,6 @@ impl Value for HistoryPoint {
         Self: 'b,
     {
         let mut encoder = Encoder::new();
-        encoder.u32(value.computed_at);
         encoder.f64(value.rating);
         encoder.f64(value.rating_se);
         encoder.u64(value.games);
@@ -229,7 +226,52 @@ impl Value for HistoryPoint {
     }
 
     fn type_name() -> TypeName {
-        TypeName::new("truesight::HistoryPoint")
+        TypeName::new("truesight::HistoryRecord")
+    }
+}
+
+impl Value for CollectorState {
+    type SelfType<'a>
+        = CollectorState
+    where
+        Self: 'a;
+    type AsBytes<'a>
+        = Vec<u8>
+    where
+        Self: 'a;
+
+    fn fixed_width() -> Option<usize> {
+        Some(25)
+    }
+
+    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+    where
+        Self: 'a,
+    {
+        let mut decoder = Decoder::new(data);
+        let has_cursor = decoder.bool();
+        let cursor = decoder.u64();
+        let state = CollectorState {
+            cursor: has_cursor.then_some(cursor),
+            stats: decoder.stats(),
+        };
+        decoder.finish();
+        state
+    }
+
+    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+    where
+        Self: 'b,
+    {
+        let mut encoder = Encoder::new();
+        encoder.bool(value.cursor.is_some());
+        encoder.u64(value.cursor.unwrap_or(0));
+        encoder.stats(&value.stats);
+        encoder.finish()
+    }
+
+    fn type_name() -> TypeName {
+        TypeName::new("truesight::CollectorState")
     }
 }
 
@@ -282,9 +324,14 @@ impl Encoder {
         }
     }
 
+    fn stats(&mut self, stats: &CollectorStats) {
+        self.u64(stats.matches_stored);
+        self.u32(stats.latest_match_time);
+        self.u32(stats.latest_ingest_time);
+    }
+
     fn model(&mut self, model: &ModelRecord) {
         self.u32(model.computed_at);
-        self.string(&model.period);
         self.string(&model.patch);
         self.u32(model.window_start);
         self.u32(model.window_end);
@@ -385,10 +432,17 @@ impl<'a> Decoder<'a> {
         (0..len).map(|_| self.string()).collect()
     }
 
+    fn stats(&mut self) -> CollectorStats {
+        CollectorStats {
+            matches_stored: self.u64(),
+            latest_match_time: self.u32(),
+            latest_ingest_time: self.u32(),
+        }
+    }
+
     fn model(&mut self) -> ModelRecord {
         ModelRecord {
             computed_at: self.u32(),
-            period: self.string(),
             patch: self.string(),
             window_start: self.u32(),
             window_end: self.u32(),
@@ -417,5 +471,99 @@ impl<'a> Decoder<'a> {
     fn ratings(&mut self) -> Vec<RatingRecord> {
         let len = self.u32() as usize;
         (0..len).map(|_| self.rating()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_typed_values() {
+        let hero = HeroRow {
+            name: "npc_dota_hero_antimage".into(),
+            localized_name: "Anti-Mage".into(),
+            icon: "antimage".into(),
+            primary_attr: "agi".into(),
+            attack_type: "Melee".into(),
+            roles: vec!["Carry".into()],
+            updated_at: 42,
+        };
+        assert_eq!(HeroRow::from_bytes(&HeroRow::as_bytes(&hero)), hero);
+
+        let matchups = MatchupCounts {
+            games: 10,
+            lo_wins: 4,
+            lo_radiant_games: 6,
+            lo_radiant_wins: 3,
+        };
+        assert_eq!(
+            MatchupCounts::from_bytes(&MatchupCounts::as_bytes(&matchups)),
+            matchups
+        );
+
+        let stats = HeroStatCounts { games: 10, wins: 6 };
+        assert_eq!(
+            HeroStatCounts::from_bytes(&HeroStatCounts::as_bytes(&stats)),
+            stats
+        );
+
+        let history = HistoryRecord {
+            rating: 1_550.5,
+            rating_se: 12.25,
+            games: 100,
+            wins: 55,
+        };
+        assert_eq!(
+            HistoryRecord::from_bytes(&HistoryRecord::as_bytes(&history)),
+            history
+        );
+
+        let state = CollectorState {
+            cursor: Some(123_456),
+            stats: CollectorStats {
+                matches_stored: 1_000,
+                latest_match_time: 1_700_000_000,
+                latest_ingest_time: 1_700_000_100,
+            },
+        };
+        assert_eq!(
+            CollectorState::from_bytes(&CollectorState::as_bytes(&state)),
+            state
+        );
+        let empty = CollectorState::default();
+        assert_eq!(
+            CollectorState::from_bytes(&CollectorState::as_bytes(&empty)),
+            empty
+        );
+
+        let snapshot = SnapshotRecord {
+            model: ModelRecord {
+                computed_at: 2_000,
+                patch: "7.40".into(),
+                window_start: 1_000,
+                window_end: 2_000,
+                matches: 10,
+                heroes: 1,
+                radiant_advantage: 30.0,
+                iterations: 4,
+                converged: true,
+                log_likelihood: -1.0,
+                lambda: 1.0,
+            },
+            ratings: vec![RatingRecord {
+                hero_id: 7,
+                rating: 1_550.0,
+                rating_se: 12.0,
+                games: 10,
+                wins: 6,
+                win_rate: 0.6,
+                rank: 1,
+            }],
+        };
+        assert_eq!(
+            SnapshotRecord::from_bytes(&SnapshotRecord::as_bytes(&snapshot)),
+            snapshot
+        );
     }
 }

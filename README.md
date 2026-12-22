@@ -32,7 +32,7 @@ request rate to Valve's rate limit.
 
 - Every 10 minutes it fetches the newest public match sequence and keeps a
   rolling 30-day history of head samples. The history is persisted in the
-  `state` table and restored at startup:
+  `head_samples` table and restored at startup:
   - `lag_matches = head_seq - cursor`
   - `lag_seconds` is the wall-clock time since the head was at the current
     cursor, interpolated from the head history. This is independent of the
@@ -174,6 +174,7 @@ Everything is environment-driven (no CLI flags).
 | `TRUESIGHT_PATCH_START` | unset | Unix timestamp of current patch |
 | `TRUESIGHT_PATCH_NAME` | `current` | Patch label |
 | `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` | `90` | Delete rating history older than N days; 0 = keep |
+| `TRUESIGHT_AGGREGATE_RETENTION_DAYS` | `90` | Delete hourly match aggregates older than N days; 0 = keep |
 
 Invalid numeric or boolean values are rejected at startup instead of silently
 falling back to defaults.
@@ -197,7 +198,7 @@ Samples: 288 known, 0 unknown
 Cursor: 123456789
 ```
 
-The head history is restored from `state` on startup, so a normal restart no
+The head history is restored from `head_samples` on startup, so a normal restart no
 longer produces a misleading maximum from the rate-based fallback. If the cursor
 still predates the retained history, the report says **unknown** instead of
 inventing a rate-based value.
@@ -264,6 +265,9 @@ The flake exports `nixosModules.default`:
             # Default: keep rating history for 90 days (0 = forever).
             snapshotRetentionDays = 90;
 
+            # Default: keep hourly match aggregates for 90 days (0 = forever).
+            aggregateRetentionDays = 90;
+
             # Optional reverse proxy with TLS:
             # nginx.enable = true;
             # nginx.serverName = "dota.example.com";
@@ -307,17 +311,19 @@ with stored metadata on read. A Steam refresh always takes precedence.
 
 | Table | Key | Value | Purpose |
 |---|---|---|---|
-| `state` | string | JSON bytes | Collector cursor, head history, match counts |
+| `collector_state` | `()` | `CollectorState` | Collector cursor + match counts (singleton row) |
+| `head_samples` | sequence (`u64`) | timestamp (`u64`) | Collector head history, ordered by sequence |
 | `heroes` | hero id (`u16`) | `HeroRow` | Hero metadata from Steam |
 | `hero_matchups_hourly` | `(hour, hero_lo, hero_hi)` | `MatchupCounts` | Cross-team pair counts per hour |
 | `hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Hero wins/games per hour |
 | `ratings` | `RatingPeriod` | `SnapshotRecord` | Latest rating model + hero leaderboard |
-| `rating_history` | `(RatingPeriod, patch, hero_id, computed_at)` | `HistoryPoint` | Rating history per hero |
+| `rating_history` | `(RatingPeriod, patch, hero_id, computed_at)` | `HistoryRecord` | Rating history per hero |
 
 Structured values implement redb's `Value` trait with a compact little-endian
 binary encoding; `RatingPeriod` implements both `Value` and `Key` as a
-one-byte enum discriminant. The `state` table keeps JSON-encoded bytes because
-its keys hold heterogeneous metadata values. Collector batches update the
+one-byte enum discriminant. Keys are not duplicated inside stored values
+(hero ids, rating periods, and history timestamps come from the key). All
+tables are typed — storage no longer uses JSON. Collector batches update the
 hourly aggregates, checkpoint, and stats in a single write transaction, so
 replaying a batch after a crash cannot double-count.
 
@@ -346,6 +352,9 @@ replaying a batch after a crash cannot double-count.
   framework yet. Recreate the database after incompatible schema changes.
 - `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` prunes `rating_history`; the latest
   per-period snapshot is always kept.
+- `TRUESIGHT_AGGREGATE_RETENTION_DAYS` prunes old rows from
+  `hero_matchups_hourly` and `hero_stats_hourly`; pruning runs daily in the
+  ranker and at startup.
 
 ## Development
 

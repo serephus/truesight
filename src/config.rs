@@ -17,6 +17,7 @@ pub struct Config {
     pub collector: CollectorConfig,
     pub ranker: RankerConfig,
     pub snapshot_retention_days: u32,
+    pub aggregate_retention_days: u32,
 }
 
 #[derive(Clone)]
@@ -157,6 +158,7 @@ impl Config {
             }
         };
         let snapshot_retention_days = env_u32("TRUESIGHT_SNAPSHOT_RETENTION_DAYS", 90)?;
+        let aggregate_retention_days = env_u32("TRUESIGHT_AGGREGATE_RETENTION_DAYS", 90)?;
 
         let lag_report_enabled = env_bool("TRUESIGHT_LAG_REPORT_ENABLED", false)?;
         let telegram = read_telegram()?;
@@ -202,6 +204,7 @@ impl Config {
                 min_games: env_u64("TRUESIGHT_MIN_RATED_GAMES", 1)?,
             },
             snapshot_retention_days,
+            aggregate_retention_days,
         })
     }
 }

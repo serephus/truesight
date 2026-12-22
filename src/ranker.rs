@@ -15,32 +15,24 @@ pub async fn run(
     store: Store,
     cfg: RankerConfig,
     snapshot_retention_days: u32,
+    aggregate_retention_days: u32,
     ct: CancellationToken,
 ) -> Result<()> {
     let mut interval = tokio::time::interval(cfg.interval.max(Duration::from_secs(5)));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut last_prune_day = (snapshot_retention_days > 0).then(|| u64::from(now() / 86_400));
+    let prune_enabled = snapshot_retention_days > 0 || aggregate_retention_days > 0;
+    let mut last_prune_day = prune_enabled.then(|| u64::from(now() / 86_400));
 
     loop {
         tokio::select! {
             _ = ct.cancelled() => break,
             _ = interval.tick() => {
                 let now_secs = now();
-                if snapshot_retention_days > 0 {
+                if prune_enabled {
                     let day = u64::from(now_secs / 86_400);
                     if last_prune_day != Some(day) {
-                        match store.prune_history(snapshot_retention_days) {
-                            Ok(removed) => {
-                                if removed > 0 {
-                                    info!(removed, "pruned old rating history");
-                                }
-                                last_prune_day = Some(day);
-                            }
-                            Err(error) => warn!(
-                                error = %format!("{error:#}"),
-                                "failed to prune old rating history"
-                            ),
-                        }
+                        prune(&store, snapshot_retention_days, aggregate_retention_days);
+                        last_prune_day = Some(day);
                     }
                 }
                 match latest_match_time(&store) {
@@ -59,6 +51,35 @@ pub async fn run(
     }
     info!("ranker stopped");
     Ok(())
+}
+
+fn prune(store: &Store, snapshot_retention_days: u32, aggregate_retention_days: u32) {
+    if snapshot_retention_days > 0 {
+        match store.prune_history(snapshot_retention_days) {
+            Ok(removed) => {
+                if removed > 0 {
+                    info!(removed, "pruned old rating history");
+                }
+            }
+            Err(error) => warn!(
+                error = %format!("{error:#}"),
+                "failed to prune old rating history"
+            ),
+        }
+    }
+    if aggregate_retention_days > 0 {
+        match store.prune_aggregates(aggregate_retention_days) {
+            Ok(removed) => {
+                if removed > 0 {
+                    info!(removed, "pruned old hourly aggregates");
+                }
+            }
+            Err(error) => warn!(
+                error = %format!("{error:#}"),
+                "failed to prune old hourly aggregates"
+            ),
+        }
+    }
 }
 
 fn rank_period(store: &Store, cfg: &RankerConfig, period: RatingPeriod, anchor: u32) -> Result<()> {
@@ -167,7 +188,6 @@ fn rank_period(store: &Store, cfg: &RankerConfig, period: RatingPeriod, anchor: 
     let total_matches = (heroes.iter().map(|h| h.games).sum::<u64>() as f64 / 10.0).round() as u64;
     let model = ModelRecord {
         computed_at,
-        period: period.as_str().to_owned(),
         patch,
         window_start,
         window_end,
@@ -184,7 +204,7 @@ fn rank_period(store: &Store, cfg: &RankerConfig, period: RatingPeriod, anchor: 
         ratings: rows,
     };
     let hero_count = snapshot.ratings.len();
-    store.save_snapshot(&snapshot)?;
+    store.save_snapshot(period, &snapshot)?;
 
     if !fit.converged {
         warn!(
@@ -298,7 +318,6 @@ mod tests {
     fn model(patch: &str, window_start: u32, window_end: u32) -> ModelRecord {
         ModelRecord {
             computed_at: 2_000,
-            period: "day".into(),
             patch: patch.into(),
             window_start,
             window_end,

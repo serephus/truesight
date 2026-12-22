@@ -17,20 +17,24 @@ pub fn seed_fallback(store: &Store) -> Result<()> {
     let existing: HashSet<u16> = store
         .load_heroes()?
         .into_iter()
-        .map(|row| row.hero_id)
+        .map(|(hero_id, _)| hero_id)
         .collect();
-    let rows: Vec<HeroRow> = hero_data::HEROES
+    let rows: Vec<(u16, HeroRow)> = hero_data::HEROES
         .iter()
         .filter(|hero| !existing.contains(&hero.id))
-        .map(|hero| HeroRow {
-            hero_id: hero.id,
-            name: hero.name.to_owned(),
-            localized_name: hero.localized_name.to_owned(),
-            icon: hero.icon.to_owned(),
-            primary_attr: hero.primary_attr.to_owned(),
-            attack_type: hero.attack_type.to_owned(),
-            roles: hero.roles.iter().map(|role| (*role).to_owned()).collect(),
-            updated_at: 1,
+        .map(|hero| {
+            (
+                hero.id,
+                HeroRow {
+                    name: hero.name.to_owned(),
+                    localized_name: hero.localized_name.to_owned(),
+                    icon: hero.icon.to_owned(),
+                    primary_attr: hero.primary_attr.to_owned(),
+                    attack_type: hero.attack_type.to_owned(),
+                    roles: hero.roles.iter().map(|role| (*role).to_owned()).collect(),
+                    updated_at: 1,
+                },
+            )
         })
         .collect();
     if rows.is_empty() {
@@ -65,7 +69,7 @@ async fn refresh(store: &Store, steam: &SteamClient) -> Result<()> {
     let last = store
         .load_heroes()?
         .into_iter()
-        .map(|row| row.updated_at)
+        .map(|(_, row)| row.updated_at)
         .max()
         .unwrap_or(0);
     if last > 0 && now.saturating_sub(last) < MAX_AGE {
@@ -77,7 +81,7 @@ async fn refresh(store: &Store, steam: &SteamClient) -> Result<()> {
         warn!("steam returned an empty hero list");
         return Ok(());
     }
-    let rows: Vec<_> = heroes.iter().map(|hero| hero.row(now)).collect();
+    let rows: Vec<_> = heroes.iter().map(|hero| (hero.id, hero.row(now))).collect();
     store.upsert_heroes(&rows)?;
     info!(count = rows.len(), "refreshed hero metadata");
     Ok(())

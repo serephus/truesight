@@ -1,17 +1,18 @@
 use crate::model::{
-    CollectorStats, HeroRow, HeroStatCounts, HeroStatRow, HistoryPoint, Match, MatchupCounts,
-    MatchupRow, SnapshotRecord,
+    CollectorState, CollectorStats, HeadSample, HeroRow, HeroStatCounts, HeroStatRow, HistoryPoint,
+    HistoryRecord, Match, MatchupCounts, MatchupRow, SnapshotRecord,
 };
 use crate::period::RatingPeriod;
 use anyhow::{Context, Result};
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
-use serde::{Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const STATE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("state");
+const COLLECTOR_STATE_TABLE: TableDefinition<(), CollectorState> =
+    TableDefinition::new("collector_state");
+const HEAD_SAMPLES_TABLE: TableDefinition<u64, u64> = TableDefinition::new("head_samples");
 const HEROES_TABLE: TableDefinition<u16, HeroRow> = TableDefinition::new("heroes");
 const MATCHUPS_TABLE: TableDefinition<(u32, u16, u16), MatchupCounts> =
     TableDefinition::new("hero_matchups_hourly");
@@ -19,12 +20,8 @@ const HERO_STATS_TABLE: TableDefinition<(u32, u16), HeroStatCounts> =
     TableDefinition::new("hero_stats_hourly");
 const SNAPSHOTS_TABLE: TableDefinition<RatingPeriod, SnapshotRecord> =
     TableDefinition::new("ratings");
-const HISTORY_TABLE: TableDefinition<(RatingPeriod, &str, u16, u32), HistoryPoint> =
+const HISTORY_TABLE: TableDefinition<(RatingPeriod, &str, u16, u32), HistoryRecord> =
     TableDefinition::new("rating_history");
-
-const LAST_SEQ_KEY: &str = "last_seq";
-const COLLECTOR_STATS_KEY: &str = "collector_stats";
-pub const HEAD_SAMPLES_KEY: &str = "head_samples";
 
 #[derive(Clone)]
 pub struct Store {
@@ -86,7 +83,8 @@ impl Store {
     fn initialize(&self) -> Result<()> {
         let write = self.db.begin_write()?;
         {
-            write.open_table(STATE_TABLE)?;
+            write.open_table(COLLECTOR_STATE_TABLE)?;
+            write.open_table(HEAD_SAMPLES_TABLE)?;
             write.open_table(HEROES_TABLE)?;
             write.open_table(MATCHUPS_TABLE)?;
             write.open_table(HERO_STATS_TABLE)?;
@@ -97,33 +95,67 @@ impl Store {
         Ok(())
     }
 
+    pub fn load_collector_state(&self) -> Result<CollectorState> {
+        let read = self.db.begin_read()?;
+        let table = read.open_table(COLLECTOR_STATE_TABLE)?;
+        Ok(table
+            .get(())?
+            .map(|guard| guard.value())
+            .unwrap_or_default())
+    }
+
     pub fn load_cursor(&self) -> Result<Option<u64>> {
-        self.get_state(LAST_SEQ_KEY)
+        Ok(self.load_collector_state()?.cursor)
     }
 
     pub fn save_cursor(&self, cursor: u64) -> Result<()> {
-        self.set_state(LAST_SEQ_KEY, &cursor)
+        let write = self.db.begin_write()?;
+        {
+            let mut table = write.open_table(COLLECTOR_STATE_TABLE)?;
+            let mut state = table
+                .get(())?
+                .map(|guard| guard.value())
+                .unwrap_or_default();
+            state.cursor = Some(cursor);
+            table.insert((), &state)?;
+        }
+        write.commit()?;
+        Ok(())
     }
 
     pub fn load_stats(&self) -> Result<CollectorStats> {
-        Ok(self.get_state(COLLECTOR_STATS_KEY)?.unwrap_or_default())
+        Ok(self.load_collector_state()?.stats)
     }
 
-    pub fn get_state<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+    pub fn load_head_samples(&self) -> Result<Vec<HeadSample>> {
         let read = self.db.begin_read()?;
-        let table = read.open_table(STATE_TABLE)?;
-        match table.get(key)? {
-            Some(guard) => Ok(Some(decode(guard.value())?)),
-            None => Ok(None),
+        let table = read.open_table(HEAD_SAMPLES_TABLE)?;
+        let mut samples = Vec::new();
+        for entry in table.iter()? {
+            let (key, value) = entry?;
+            samples.push(HeadSample {
+                at_ms: value.value(),
+                seq: key.value(),
+            });
         }
+        Ok(samples)
     }
 
-    pub fn set_state<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
-        let bytes = encode(value)?;
+    pub fn save_head_samples(&self, samples: &[HeadSample]) -> Result<()> {
+        if samples.is_empty() {
+            return Ok(());
+        }
         let write = self.db.begin_write()?;
         {
-            let mut table = write.open_table(STATE_TABLE)?;
-            table.insert(key, bytes.as_slice())?;
+            let mut table = write.open_table(HEAD_SAMPLES_TABLE)?;
+            let keep: HashMap<u64, u64> = samples
+                .iter()
+                .map(|sample| (sample.seq, sample.at_ms))
+                .collect();
+            table.retain(|seq, at_ms| keep.get(&seq) == Some(&at_ms))?;
+            for sample in samples {
+                table.insert(sample.seq, sample.at_ms)?;
+            }
         }
         write.commit()?;
         Ok(())
@@ -140,20 +172,25 @@ impl Store {
         let (matchups, hero_rows) = accumulator.into_rows();
 
         let write = self.db.begin_write()?;
-        let mut stats: CollectorStats = {
-            let table = write.open_table(STATE_TABLE)?;
-            match table.get(COLLECTOR_STATS_KEY)? {
-                Some(guard) => decode(guard.value())?,
-                None => CollectorStats::default(),
-            }
+        let mut collector_state = {
+            let table = write.open_table(COLLECTOR_STATE_TABLE)?;
+            table
+                .get(())?
+                .map(|guard| guard.value())
+                .unwrap_or_default()
         };
 
         if !games.is_empty() {
-            stats.matches_stored = stats.matches_stored.saturating_add(games.len() as u64);
+            collector_state.stats.matches_stored = collector_state
+                .stats
+                .matches_stored
+                .saturating_add(games.len() as u64);
             for game in games {
-                stats.latest_match_time = stats.latest_match_time.max(game.start_time);
+                collector_state.stats.latest_match_time =
+                    collector_state.stats.latest_match_time.max(game.start_time);
             }
-            stats.latest_ingest_time = stats.latest_ingest_time.max(ingested_at);
+            collector_state.stats.latest_ingest_time =
+                collector_state.stats.latest_ingest_time.max(ingested_at);
 
             {
                 let mut table = write.open_table(MATCHUPS_TABLE)?;
@@ -169,37 +206,35 @@ impl Store {
             }
         }
 
+        collector_state.cursor = Some(cursor);
         {
-            let mut table = write.open_table(STATE_TABLE)?;
-            let stats_bytes = encode(&stats)?;
-            table.insert(COLLECTOR_STATS_KEY, stats_bytes.as_slice())?;
-            let cursor_bytes = encode(&cursor)?;
-            table.insert(LAST_SEQ_KEY, cursor_bytes.as_slice())?;
+            let mut table = write.open_table(COLLECTOR_STATE_TABLE)?;
+            table.insert((), &collector_state)?;
         }
         write.commit()?;
         Ok(rated)
     }
 
-    pub fn load_heroes(&self) -> Result<Vec<HeroRow>> {
+    pub fn load_heroes(&self) -> Result<Vec<(u16, HeroRow)>> {
         let read = self.db.begin_read()?;
         let table = read.open_table(HEROES_TABLE)?;
         let mut heroes = Vec::new();
         for entry in table.iter()? {
-            let (_, value) = entry?;
-            heroes.push(value.value());
+            let (key, value) = entry?;
+            heroes.push((key.value(), value.value()));
         }
         Ok(heroes)
     }
 
-    pub fn upsert_heroes(&self, heroes: &[HeroRow]) -> Result<()> {
+    pub fn upsert_heroes(&self, heroes: &[(u16, HeroRow)]) -> Result<()> {
         if heroes.is_empty() {
             return Ok(());
         }
         let write = self.db.begin_write()?;
         {
             let mut table = write.open_table(HEROES_TABLE)?;
-            for hero in heroes {
-                table.insert(hero.hero_id, hero)?;
+            for (hero_id, hero) in heroes {
+                table.insert(*hero_id, hero)?;
             }
         }
         write.commit()?;
@@ -233,10 +268,8 @@ impl Store {
         Ok(rankings)
     }
 
-    pub fn save_snapshot(&self, snapshot: &SnapshotRecord) -> Result<()> {
+    pub fn save_snapshot(&self, period: RatingPeriod, snapshot: &SnapshotRecord) -> Result<()> {
         let model = &snapshot.model;
-        let period = RatingPeriod::parse(&model.period)
-            .with_context(|| format!("invalid rating period '{}'", model.period))?;
         let write = self.db.begin_write()?;
         {
             let mut table = write.open_table(SNAPSHOTS_TABLE)?;
@@ -245,8 +278,7 @@ impl Store {
         {
             let mut table = write.open_table(HISTORY_TABLE)?;
             for rating in &snapshot.ratings {
-                let point = HistoryPoint {
-                    computed_at: model.computed_at,
+                let record = HistoryRecord {
                     rating: rating.rating,
                     rating_se: rating.rating_se,
                     games: rating.games,
@@ -258,7 +290,7 @@ impl Store {
                     rating.hero_id,
                     model.computed_at,
                 );
-                table.insert(key, &point)?;
+                table.insert(key, &record)?;
             }
         }
         write.commit()?;
@@ -279,8 +311,16 @@ impl Store {
         let end = (period, patch, hero_id, up_to);
         let mut points = Vec::new();
         for entry in table.range(start..=end)?.rev().take(limit) {
-            let (_, value) = entry?;
-            points.push(value.value());
+            let (key, value) = entry?;
+            let (_, _, _, computed_at) = key.value();
+            let record = value.value();
+            points.push(HistoryPoint {
+                computed_at,
+                rating: record.rating,
+                rating_se: record.rating_se,
+                games: record.games,
+                wins: record.wins,
+            });
         }
         points.reverse();
         Ok(points)
@@ -293,24 +333,36 @@ impl Store {
         }
         let cutoff = now_secs().saturating_sub(retention_days.saturating_mul(86_400));
         let write = self.db.begin_write()?;
-        let mut removed = 0u64;
-        {
+        let removed = {
             let mut table = write.open_table(HISTORY_TABLE)?;
-            let mut stale = Vec::new();
-            for entry in table.iter()? {
-                let (key, _) = entry?;
-                let (period, patch, hero_id, computed_at) = key.value();
-                if computed_at < cutoff {
-                    stale.push((period, patch.to_owned(), hero_id, computed_at));
-                }
-            }
-            for (period, patch, hero_id, computed_at) in stale {
-                let key = (period, patch.as_str(), hero_id, computed_at);
-                if table.remove(key)?.is_some() {
-                    removed += 1;
-                }
-            }
+            let before = table.len()?;
+            table.retain(|(_, _, _, computed_at), _| computed_at >= cutoff)?;
+            before.saturating_sub(table.len()?)
+        };
+        write.commit()?;
+        Ok(removed)
+    }
+
+    /// Delete hourly aggregate entries older than `retention_days`. 0 keeps all.
+    pub fn prune_aggregates(&self, retention_days: u32) -> Result<u64> {
+        if retention_days == 0 {
+            return Ok(0);
         }
+        let cutoff = now_secs().saturating_sub(retention_days.saturating_mul(86_400));
+        let cutoff_hour = cutoff / 3600 * 3600;
+        let write = self.db.begin_write()?;
+        let removed = {
+            let mut matchups = write.open_table(MATCHUPS_TABLE)?;
+            let before = matchups.len()?;
+            matchups.retain_in(..(cutoff_hour, u16::MIN, u16::MIN), |_, _| false)?;
+            let matchup_removed = before.saturating_sub(matchups.len()?);
+
+            let mut hero_stats = write.open_table(HERO_STATS_TABLE)?;
+            let before = hero_stats.len()?;
+            hero_stats.retain_in(..(cutoff_hour, u16::MIN), |_, _| false)?;
+            let stat_removed = before.saturating_sub(hero_stats.len()?);
+            matchup_removed.saturating_add(stat_removed)
+        };
         write.commit()?;
         Ok(removed)
     }
@@ -432,14 +484,6 @@ fn upsert_hero_stat(
     Ok(())
 }
 
-fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-    serde_json::to_vec(value).context("failed to encode storage value")
-}
-
-fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-    serde_json::from_slice(bytes).context("failed to decode storage value")
-}
-
 fn now_secs() -> u32 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -511,7 +555,6 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let model = ModelRecord {
             computed_at: 2_000,
-            period: "day".into(),
             patch: "7.40".into(),
             window_start: 1_000,
             window_end: 2_000,
@@ -536,23 +579,26 @@ mod tests {
             model: model.clone(),
             ratings: vec![rating.clone()],
         };
-        store.save_snapshot(&snapshot).unwrap();
+        store.save_snapshot(RatingPeriod::Day, &snapshot).unwrap();
         let loaded = store.load_snapshot(RatingPeriod::Day).unwrap().unwrap();
         assert_eq!(loaded.model.computed_at, 2_000);
         assert_eq!(loaded.ratings[0].hero_id, 7);
         assert_eq!(store.snapshot_times().unwrap().get("day"), Some(&2_000));
 
         store
-            .save_snapshot(&SnapshotRecord {
-                model: ModelRecord {
-                    computed_at: 2_300,
-                    ..model
+            .save_snapshot(
+                RatingPeriod::Day,
+                &SnapshotRecord {
+                    model: ModelRecord {
+                        computed_at: 2_300,
+                        ..model
+                    },
+                    ratings: vec![RatingRecord {
+                        rating: 1_560.0,
+                        ..rating
+                    }],
                 },
-                ratings: vec![RatingRecord {
-                    rating: 1_560.0,
-                    ..rating
-                }],
-            })
+            )
             .unwrap();
         let history = store
             .load_history(RatingPeriod::Day, "7.40", 7, 2_300, 168)
@@ -571,7 +617,6 @@ mod tests {
     fn heroes_round_trip() {
         let store = Store::in_memory().unwrap();
         let hero = HeroRow {
-            hero_id: 1,
             name: "npc_dota_hero_antimage".into(),
             localized_name: "Anti-Mage".into(),
             icon: "antimage".into(),
@@ -580,11 +625,58 @@ mod tests {
             roles: vec!["Carry".into()],
             updated_at: 42,
         };
-        store.upsert_heroes(std::slice::from_ref(&hero)).unwrap();
+        store.upsert_heroes(&[(1, hero)]).unwrap();
         assert_eq!(store.hero_count().unwrap(), 1);
         let loaded = store.load_heroes().unwrap();
         assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].localized_name, "Anti-Mage");
-        assert_eq!(loaded[0].updated_at, 42);
+        assert_eq!(loaded[0].0, 1);
+        assert_eq!(loaded[0].1.localized_name, "Anti-Mage");
+        assert_eq!(loaded[0].1.updated_at, 42);
+    }
+
+    #[test]
+    fn head_samples_round_trip_and_replace() {
+        let store = Store::in_memory().unwrap();
+        let samples = vec![
+            HeadSample {
+                at_ms: 1_000,
+                seq: 10,
+            },
+            HeadSample {
+                at_ms: 2_000,
+                seq: 20,
+            },
+        ];
+        store.save_head_samples(&samples).unwrap();
+        assert_eq!(store.load_head_samples().unwrap(), samples);
+
+        let updated = vec![HeadSample {
+            at_ms: 3_000,
+            seq: 20,
+        }];
+        store.save_head_samples(&updated).unwrap();
+        assert_eq!(store.load_head_samples().unwrap(), updated);
+    }
+
+    #[test]
+    fn prune_aggregates_removes_only_old_hours() {
+        let store = Store::in_memory().unwrap();
+        let game = Match::from_value(&fixture_match(1, true)).unwrap();
+        let hour = game.hour();
+        store.store_games(&[game], 1, 1_000).unwrap();
+
+        assert_eq!(store.prune_aggregates(0).unwrap(), 0);
+        assert_eq!(store.weighted_pairs(hour, hour, |_| 1.0).unwrap().len(), 25);
+        assert_eq!(store.prune_aggregates(20_000).unwrap(), 0);
+        assert_eq!(store.weighted_pairs(hour, hour, |_| 1.0).unwrap().len(), 25);
+
+        assert_eq!(store.prune_aggregates(1).unwrap(), 35);
+        assert!(
+            store
+                .weighted_pairs(hour, hour, |_| 1.0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(store.hero_totals(hour, hour).unwrap().is_empty());
     }
 }

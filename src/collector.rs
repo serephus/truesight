@@ -1,11 +1,9 @@
 use crate::config::CollectorConfig;
-use crate::model::Match;
+use crate::model::{HeadSample, Match};
 use crate::steam::{Head, SteamClient, Throttle};
-use crate::storage::{HEAD_SAMPLES_KEY, Store};
+use crate::storage::Store;
 use crate::telegram::TelegramClient;
 use anyhow::{Context, Result};
-use serde::Deserialize;
-use serde::Serialize;
 use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
@@ -183,12 +181,6 @@ impl RequestGate {
         self.next = now + Duration::from_secs_f64(1.0 / self.rate);
         true
     }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-struct HeadSample {
-    at_ms: u64,
-    seq: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -1042,9 +1034,8 @@ fn store_batch(store: &Store, values: &[serde_json::Value], cursor: u64) -> Resu
 }
 
 fn load_head_history(store: &Store) -> Vec<HeadSample> {
-    match store.get_state::<Vec<HeadSample>>(HEAD_SAMPLES_KEY) {
-        Ok(Some(samples)) => samples,
-        Ok(None) => Vec::new(),
+    match store.load_head_samples() {
+        Ok(samples) => samples,
         Err(error) => {
             warn!(
                 error = %format!("{error:#}"),
@@ -1060,7 +1051,7 @@ fn persist_head_history(store: &Store, head: &HeadState) {
     if samples.is_empty() {
         return;
     }
-    if let Err(error) = store.set_state(HEAD_SAMPLES_KEY, &samples) {
+    if let Err(error) = store.save_head_samples(&samples) {
         warn!(
             error = %format!("{error:#}"),
             "failed to save collector head history"

@@ -178,7 +178,6 @@ impl Hero {
 
     pub fn row(&self, updated_at: u32) -> HeroRow {
         HeroRow {
-            hero_id: self.id,
             name: self.name.clone(),
             localized_name: self.localized_name.clone(),
             icon: self.icon(),
@@ -190,9 +189,8 @@ impl Hero {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeroRow {
-    pub hero_id: u16,
     pub name: String,
     pub localized_name: String,
     pub icon: String,
@@ -202,7 +200,7 @@ pub struct HeroRow {
     pub updated_at: u32,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MatchupCounts {
     pub games: u64,
     pub lo_wins: u64,
@@ -219,7 +217,7 @@ impl MatchupCounts {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct HeroStatCounts {
     pub games: u64,
     pub wins: u64,
@@ -327,17 +325,28 @@ impl Accumulator {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CollectorStats {
     pub matches_stored: u64,
     pub latest_match_time: u32,
     pub latest_ingest_time: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CollectorState {
+    pub cursor: Option<u64>,
+    pub stats: CollectorStats,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadSample {
+    pub at_ms: u64,
+    pub seq: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelRecord {
     pub computed_at: u32,
-    pub period: String,
     pub patch: String,
     pub window_start: u32,
     pub window_end: u32,
@@ -350,7 +359,7 @@ pub struct ModelRecord {
     pub lambda: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RatingRecord {
     pub hero_id: u16,
     pub rating: f64,
@@ -361,13 +370,21 @@ pub struct RatingRecord {
     pub rank: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotRecord {
     pub model: ModelRecord,
     pub ratings: Vec<RatingRecord>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HistoryRecord {
+    pub rating: f64,
+    pub rating_se: f64,
+    pub games: u64,
+    pub wins: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct HistoryPoint {
     pub computed_at: u32,
     pub rating: f64,
