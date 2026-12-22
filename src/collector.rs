@@ -1,29 +1,19 @@
-use crate::ch::ClickHouse;
 use crate::config::CollectorConfig;
-use crate::model::{Accumulator, Match, RawMatchRow, StateRow};
+use crate::model::{HeadSample, Match};
 use crate::steam::{Head, SteamClient, Throttle};
+use crate::storage::Store;
 use crate::telegram::TelegramClient;
 use anyhow::{Context, Result};
-use clickhouse::Row;
-use clickhouse::sql::Identifier;
-use serde::Deserialize;
-use serde::Serialize;
 use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
-
-#[derive(Deserialize, Row)]
-struct StateValue {
-    value: String,
-}
+use tracing::{debug, error, info, warn};
 
 const HEAD_REFRESH: Duration = Duration::from_secs(600);
 const HEAD_EXTRAPOLATION_LIMIT: Duration = Duration::from_secs(30 * 60);
 const HEAD_RATE_SMOOTHING_SECS: f64 = 300.0;
 const HEAD_HISTORY_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const HEAD_SAMPLES_KEY: &str = "head_samples";
 const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(30);
 const RATE_LIMIT_RETRY: Duration = Duration::from_secs(10);
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(300);
@@ -191,12 +181,6 @@ impl RequestGate {
         self.next = now + Duration::from_secs_f64(1.0 / self.rate);
         true
     }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-struct HeadSample {
-    at_ms: u64,
-    seq: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -596,12 +580,12 @@ fn format_duration(total_secs: u64) -> String {
 }
 
 pub async fn run(
-    ch: ClickHouse,
+    store: Store,
     steam: SteamClient,
     cfg: CollectorConfig,
     ct: CancellationToken,
 ) -> Result<()> {
-    let mut cursor = match load_cursor(&ch).await? {
+    let mut cursor = match store.load_cursor()? {
         Some(cursor) => {
             info!(cursor, "resuming collector from checkpoint");
             cursor
@@ -624,7 +608,7 @@ pub async fn run(
                     }
                 },
             };
-            save_cursor(&ch, cursor).await?;
+            store.save_cursor(cursor)?;
             info!(cursor, "starting collector at sequence");
             cursor
         }
@@ -637,7 +621,7 @@ pub async fn run(
     );
     let mut gate = RequestGate::new(governor.rate());
     let mut head = HeadState::new(Some(cursor));
-    let restored = load_head_history(&ch).await;
+    let restored = load_head_history(&store);
     let now_ms = now_millis();
     let restored_samples = restored.len();
     head.restore(restored, now_ms);
@@ -653,14 +637,19 @@ pub async fn run(
     let mut consecutive_empty = 0u32;
     let mut throttle_tracker = ThrottleTracker::new(steam.key_count());
 
+    let telegram = cfg
+        .lag_report
+        .telegram
+        .as_ref()
+        .map(TelegramClient::new)
+        .transpose()?;
+
     let mut lag_reporter = if cfg.lag_report.enabled {
-        let telegram = cfg
-            .lag_report
-            .telegram
-            .as_ref()
+        let telegram = telegram
+            .clone()
             .context("lag reporting is enabled but no Telegram configuration is available")?;
         let reporter = (
-            TelegramClient::new(telegram)?,
+            telegram,
             LagReportState::new(cfg.lag_report.interval, Instant::now()),
         );
         info!(
@@ -712,7 +701,7 @@ pub async fn run(
             match response.result {
                 Ok(update) => {
                     head.update(update, now, now_millis());
-                    persist_head_history(&ch, &head).await;
+                    persist_head_history(&store, &head);
                     consecutive_empty = 0;
                     debug!(
                         head_seq = update.seq,
@@ -808,7 +797,7 @@ pub async fn run(
                     consecutive_empty = consecutive_empty.saturating_add(1);
                     if consecutive_empty >= 2 {
                         head.anchor(cursor, now, now_millis());
-                        persist_head_history(&ch, &head).await;
+                        persist_head_history(&store, &head);
                         consecutive_empty = 0;
                         behind = false;
                         target_rate = governor.target_rate(head.rate_mps(), 0, cfg.batch_size);
@@ -853,8 +842,23 @@ pub async fn run(
                 }
 
                 let token = format!("{}-{}", cursor.saturating_add(1), batch_end);
-                let (stored, rated) = match store_batch(&ch, &matches, &token).await {
-                    Ok(result) => result,
+                let (stored, rated) = match store_batch(&store, &matches, batch_end) {
+                    Ok(BatchOutcome::Stored { stored, rated }) => (stored, rated),
+                    Ok(BatchOutcome::ParseError(parse_error)) => {
+                        error!(
+                            error = %parse_error,
+                            match_id = ?parse_error.match_id,
+                            match_seq_num = ?parse_error.match_seq_num,
+                            cursor,
+                            batch_end,
+                            "failed to parse match; stopping collector"
+                        );
+                        notify_parse_error(telegram.as_ref(), cursor, batch_end, &parse_error)
+                            .await;
+                        info!(cursor, batch_end, "collector stopped after parse error");
+                        ct.cancelled().await;
+                        return Ok(());
+                    }
                     Err(error) => {
                         warn!(
                             error = %format!("{error:#}"),
@@ -869,17 +873,6 @@ pub async fn run(
                 };
 
                 cursor = batch_end.max(cursor);
-                if let Err(error) = save_cursor(&ch, cursor).await {
-                    warn!(
-                        error = %format!("{error:#}"),
-                        cursor,
-                        lag_matches = lag_matches.unwrap_or(0),
-                        "failed to save collector checkpoint, will retry"
-                    );
-                    gate.defer(error_backoff(consecutive_errors));
-                    consecutive_errors = consecutive_errors.saturating_add(1);
-                    continue;
-                }
 
                 consecutive_errors = 0;
                 consecutive_empty = 0;
@@ -936,281 +929,133 @@ pub async fn run(
     Ok(())
 }
 
-async fn store_batch(
-    ch: &ClickHouse,
-    values: &[serde_json::Value],
-    token: &str,
-) -> Result<(usize, usize)> {
+#[derive(Debug)]
+struct MatchParseError {
+    match_id: Option<u64>,
+    match_seq_num: Option<u64>,
+    error: String,
+}
+
+impl MatchParseError {
+    fn new(value: &serde_json::Value, error: anyhow::Error) -> Self {
+        Self {
+            match_id: optional_u64(value, "match_id"),
+            match_seq_num: optional_u64(value, "match_seq_num"),
+            error: format!("{error:#}"),
+        }
+    }
+}
+
+impl std::fmt::Display for MatchParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.error)
+    }
+}
+
+enum BatchOutcome {
+    Stored { stored: usize, rated: usize },
+    ParseError(MatchParseError),
+}
+
+fn optional_u64(value: &serde_json::Value, field: &str) -> Option<u64> {
+    value.get(field).and_then(|value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+    })
+}
+
+fn parse_error_message(cursor: u64, batch_end: u64, parse_error: &MatchParseError) -> String {
+    let match_id = parse_error
+        .match_id
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    let match_seq_num = parse_error
+        .match_seq_num
+        .map(|seq| seq.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    format!(
+        "Truesight collector stopped: match parse error\n\
+         Sequence batch: {}-{batch_end}\n\
+         Match: id {match_id}, seq {match_seq_num}\n\
+         Error: {}",
+        cursor.saturating_add(1),
+        parse_error.error
+    )
+}
+
+async fn notify_parse_error(
+    telegram: Option<&TelegramClient>,
+    cursor: u64,
+    batch_end: u64,
+    parse_error: &MatchParseError,
+) {
+    let message = parse_error_message(cursor, batch_end, parse_error);
+    match telegram {
+        Some(telegram) => match telegram.send_message(&message).await {
+            Ok(()) => info!(
+                cursor,
+                batch_end, "sent parse error notification via Telegram"
+            ),
+            Err(error) => warn!(
+                error = %format!("{error:#}"),
+                cursor,
+                batch_end,
+                "failed to send parse error notification via Telegram"
+            ),
+        },
+        None => warn!(
+            cursor,
+            batch_end,
+            message = %message,
+            "parse error notification not sent because Telegram is not configured"
+        ),
+    }
+}
+
+fn store_batch(store: &Store, values: &[serde_json::Value], cursor: u64) -> Result<BatchOutcome> {
     let fetched_at = now_secs();
-    let mut raw_rows = Vec::new();
     let mut games = Vec::new();
-    let mut malformed = 0usize;
     for value in values {
         match Match::from_value(value) {
-            Ok(game) if game.is_ranked() => games.push(game),
-            Ok(_) => {}
+            Ok(game) => games.push(game),
             Err(error) => {
-                malformed = malformed.saturating_add(1);
-                debug!(error = %format!("{error:#}"), "skipping malformed match");
-                raw_rows.push(RawMatchRow::capture(
-                    value,
-                    fetched_at,
-                    format!("{error:#}"),
-                ));
+                return Ok(BatchOutcome::ParseError(MatchParseError::new(value, error)));
             }
         }
     }
-    if malformed > 0 {
-        warn!(
-            token,
-            malformed,
-            stored = games.len(),
-            "failed to parse matches; raw payloads retained for reparse"
-        );
-    }
 
-    // Persist payloads that produced no structured rows first, so a later
-    // parser fix can recover them without asking Steam again.
-    ch.insert("raw_matches", &raw_rows, Some(&format!("{token}-raw")))
-        .await
-        .context("failed to insert raw matches")?;
-
-    let rated = store_games(ch, &games, token).await?;
-    Ok((games.len(), rated))
+    let rated = store.store_games(&games, cursor, fetched_at)?;
+    Ok(BatchOutcome::Stored {
+        stored: games.len(),
+        rated,
+    })
 }
 
-async fn store_games(ch: &ClickHouse, games: &[Match], token: &str) -> Result<usize> {
-    if games.is_empty() {
-        return Ok(0);
-    }
-
-    let match_rows: Vec<_> = games.iter().map(Match::match_row).collect();
-    let player_rows: Vec<_> = games.iter().flat_map(Match::player_rows).collect();
-    let mut accumulator = Accumulator::default();
-    for game in games {
-        accumulator.add(game);
-    }
-    let rated = accumulator.matches;
-    let (matchup_rows, hero_rows) = accumulator.into_rows();
-
-    ch.insert("matches", &match_rows, Some(token))
-        .await
-        .context("failed to insert matches")?;
-    ch.insert("match_players", &player_rows, Some(token))
-        .await
-        .context("failed to insert match players")?;
-    ch.insert(
-        "hero_matchups_hourly",
-        &matchup_rows,
-        Some(&format!("{token}-mu")),
-    )
-    .await
-    .context("failed to insert matchup aggregates")?;
-    ch.insert(
-        "hero_stats_hourly",
-        &hero_rows,
-        Some(&format!("{token}-hs")),
-    )
-    .await
-    .context("failed to insert hero aggregates")?;
-
-    Ok(rated as usize)
-}
-
-/// Re-run the current parser over payloads that previously failed.
-///
-/// This only touches raw matches without structured rows, so it cannot
-/// double-count hourly aggregates. Rows that still fail are left in place and
-/// retried on the next start.
-pub async fn reparse(ch: &ClickHouse, ct: &CancellationToken) -> Result<()> {
-    const PAGE: u64 = 500;
-
-    let mut last_seq = 0u64;
-    let mut last_id = 0u64;
-    let mut repaired = 0usize;
-    let mut stored = 0usize;
-
-    loop {
-        if ct.is_cancelled() {
-            return Ok(());
-        }
-        let rows: Vec<RawMatchRow> = ch
-            .query_with(
-                "SELECT match_seq_num, match_id, start_time, fetched_at, parse_error, raw \
-                 FROM ? FINAL \
-                 WHERE parse_error != '' \
-                   AND (match_seq_num > ? OR (match_seq_num = ? AND match_id > ?)) \
-                 ORDER BY match_seq_num, match_id LIMIT ?",
-                |query| {
-                    query
-                        .bind(Identifier(&ch.table("raw_matches")))
-                        .bind(last_seq)
-                        .bind(last_seq)
-                        .bind(last_id)
-                        .bind(PAGE)
-                },
-            )
-            .await?;
-        if rows.is_empty() {
-            break;
-        }
-
-        let page_len = rows.len();
-        let first_seq = rows[0].match_seq_num;
-        last_seq = rows[page_len - 1].match_seq_num;
-        last_id = rows[page_len - 1].match_id;
-        let fetched_at = now_secs();
-
-        let mut games = Vec::new();
-        let mut parsed_rows = Vec::new();
-        for row in rows {
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&row.raw) else {
-                continue;
-            };
-            let Ok(game) = Match::from_value(&value) else {
-                continue;
-            };
-            if game.is_ranked() {
-                games.push(game);
-            }
-            parsed_rows.push(RawMatchRow {
-                fetched_at,
-                parse_error: String::new(),
-                ..row
-            });
-        }
-
-        if !games.is_empty() {
-            let token = format!("reparse-{first_seq}-{last_seq}");
-            store_games(ch, &games, &token).await?;
-            stored = stored.saturating_add(games.len());
-        }
-        if !parsed_rows.is_empty() {
-            ch.insert(
-                "raw_matches",
-                &parsed_rows,
-                Some(&format!("reparse-raw-{last_seq}-{fetched_at}")),
-            )
-            .await
-            .context("failed to mark reparsed matches")?;
-            repaired = repaired.saturating_add(parsed_rows.len());
-        }
-        if (page_len as u64) < PAGE {
-            break;
-        }
-    }
-
-    if repaired > 0 || stored > 0 {
-        info!(repaired, stored, "reparsed previously failed raw matches");
-    } else {
-        debug!("no previously failed raw matches to reparse");
-    }
-    Ok(())
-}
-
-/// Runs the one-shot reparse, then waits for shutdown.
-///
-/// The supervisor treats any task that returns `Ok(())` as an unexpected
-/// exit, so a task with nothing to do must not finish on its own.
-pub async fn reparse_then_wait(ch: &ClickHouse, ct: &CancellationToken) -> Result<()> {
-    if let Err(error) = reparse(ch, ct).await {
-        warn!(
-            error = %format!("{error:#}"),
-            "failed to reparse stored raw matches"
-        );
-    }
-    ct.cancelled().await;
-    Ok(())
-}
-
-async fn load_head_history(ch: &ClickHouse) -> Vec<HeadSample> {
-    let rows: Result<Vec<StateValue>> = ch
-        .query_with(
-            "SELECT value FROM ? WHERE key = ? ORDER BY updated_at DESC LIMIT 1",
-            |query| {
-                query
-                    .bind(Identifier(&ch.table("collector_state")))
-                    .bind(HEAD_SAMPLES_KEY)
-            },
-        )
-        .await;
-    let rows = match rows {
-        Ok(rows) => rows,
-        Err(error) => {
-            warn!(
-                error = %format!("{error:#}"),
-                "failed to load collector head history; lag will use the rate fallback until enough samples are collected"
-            );
-            return Vec::new();
-        }
-    };
-    let Some(row) = rows.into_iter().next() else {
-        return Vec::new();
-    };
-    match serde_json::from_str::<Vec<HeadSample>>(&row.value) {
+fn load_head_history(store: &Store) -> Vec<HeadSample> {
+    match store.load_head_samples() {
         Ok(samples) => samples,
         Err(error) => {
             warn!(
                 error = %format!("{error:#}"),
-                "failed to parse persisted collector head history"
+                "failed to load collector head history; lag will use the rate fallback until enough samples are collected"
             );
             Vec::new()
         }
     }
 }
 
-async fn persist_head_history(ch: &ClickHouse, head: &HeadState) {
+fn persist_head_history(store: &Store, head: &HeadState) {
     let samples = head.snapshot();
     if samples.is_empty() {
         return;
     }
-    let value = match serde_json::to_string(&samples) {
-        Ok(value) => value,
-        Err(error) => {
-            warn!(
-                error = %format!("{error:#}"),
-                "failed to serialize collector head history"
-            );
-            return;
-        }
-    };
-    let row = StateRow {
-        key: HEAD_SAMPLES_KEY.into(),
-        value,
-        updated_at: now_millis(),
-    };
-    if let Err(error) = ch.insert("collector_state", &[row], None).await {
+    if let Err(error) = store.save_head_samples(&samples) {
         warn!(
             error = %format!("{error:#}"),
             "failed to save collector head history"
         );
     }
-}
-
-async fn load_cursor(ch: &ClickHouse) -> Result<Option<u64>> {
-    let rows: Vec<StateValue> = ch
-        .query_with(
-            "SELECT value FROM ? WHERE key = ? ORDER BY updated_at DESC LIMIT 1",
-            |query| {
-                query
-                    .bind(Identifier(&ch.table("collector_state")))
-                    .bind("last_seq")
-            },
-        )
-        .await?;
-    Ok(rows
-        .into_iter()
-        .next()
-        .and_then(|row| row.value.parse::<u64>().ok()))
-}
-
-async fn save_cursor(ch: &ClickHouse, cursor: u64) -> Result<()> {
-    let row = StateRow {
-        key: "last_seq".into(),
-        value: cursor.to_string(),
-        updated_at: now_millis(),
-    };
-    ch.insert("collector_state", &[row], None).await
 }
 
 fn now_millis() -> u64 {
@@ -1920,36 +1765,25 @@ mod tests {
         assert!(message.contains("Samples: 0 known, 1 unknown"));
     }
 
-    #[tokio::test]
-    async fn one_shot_reparse_task_waits_for_shutdown() {
-        // An unreachable ClickHouse makes reparse fail quickly; the wrapper
-        // must then stay alive instead of returning and triggering shutdown.
-        let ch = ClickHouse::new(
-            "http://127.0.0.1:1",
-            "test",
-            "",
-            "",
-            Duration::from_millis(100),
-        )
-        .unwrap();
-        let ct = CancellationToken::new();
-        let handle = tokio::spawn({
-            let ch = ch.clone();
-            let ct = ct.clone();
-            async move { reparse_then_wait(&ch, &ct).await }
+    #[test]
+    fn parse_error_stops_batch_without_storing_or_advancing() {
+        let store = Store::in_memory().unwrap();
+        let invalid = serde_json::json!({
+            "match_id": 42,
+            "match_seq_num": 99,
+            "start_time": 1_700_000_000u32,
         });
-
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(
-            !handle.is_finished(),
-            "reparse task exited before shutdown was requested"
-        );
-
-        ct.cancel();
-        let result = tokio::time::timeout(Duration::from_secs(2), handle)
-            .await
-            .expect("reparse task did not stop after cancellation")
-            .expect("reparse task panicked");
-        assert!(result.is_ok());
+        let outcome = store_batch(&store, &[invalid], 120).unwrap();
+        let BatchOutcome::ParseError(parse_error) = outcome else {
+            panic!("expected parse error");
+        };
+        assert_eq!(parse_error.match_id, Some(42));
+        assert_eq!(parse_error.match_seq_num, Some(99));
+        let message = parse_error_message(100, 120, &parse_error);
+        assert!(message.contains("101-120"));
+        assert!(message.contains("id 42, seq 99"));
+        assert!(message.contains("missing radiant_win"));
+        assert_eq!(store.load_cursor().unwrap(), None);
+        assert_eq!(store.load_stats().unwrap().matches_stored, 0);
     }
 }

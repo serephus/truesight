@@ -12,33 +12,13 @@ const DEFAULT_LOG: &str = "info,truesight=debug";
 pub struct Config {
     pub bind: SocketAddr,
     pub log: String,
-    pub clickhouse: ClickHouseConfig,
+    pub db_path: PathBuf,
+    pub db_cache_mb: u64,
     pub steam: SteamConfig,
     pub collector: CollectorConfig,
     pub ranker: RankerConfig,
-    pub raw_retention_days: u32,
     pub snapshot_retention_days: u32,
-}
-
-#[derive(Clone)]
-pub struct ClickHouseConfig {
-    pub url: String,
-    pub database: String,
-    pub user: String,
-    pub password: String,
-    pub timeout: Duration,
-}
-
-impl fmt::Debug for ClickHouseConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ClickHouseConfig")
-            .field("url", &self.url)
-            .field("database", &self.database)
-            .field("user", &self.user)
-            .field("password", &"[REDACTED]")
-            .field("timeout", &self.timeout)
-            .finish()
-    }
+    pub aggregate_retention_days: u32,
 }
 
 #[derive(Clone)]
@@ -119,25 +99,10 @@ impl Config {
             .parse()
             .with_context(|| format!("invalid TRUESIGHT_BIND: {bind}"))?;
 
-        let database =
-            env_string("TRUESIGHT_CLICKHOUSE_DATABASE").unwrap_or_else(|| "truesight".into());
-        validate_identifier(&database)?;
-
-        let clickhouse = ClickHouseConfig {
-            url: env_string("TRUESIGHT_CLICKHOUSE_URL")
-                .unwrap_or_else(|| "http://127.0.0.1:8123".into())
-                .trim_end_matches('/')
-                .to_owned(),
-            database,
-            user: env_string("TRUESIGHT_CLICKHOUSE_USER").unwrap_or_else(|| "default".into()),
-            password: read_secret(
-                "TRUESIGHT_CLICKHOUSE_PASSWORD",
-                "TRUESIGHT_CLICKHOUSE_PASSWORD_FILE",
-                "clickhouse_password",
-            )?
-            .unwrap_or_default(),
-            timeout: Duration::from_secs(env_u64("TRUESIGHT_CLICKHOUSE_TIMEOUT_SECS", 60)?),
-        };
+        let db_path = PathBuf::from(
+            env_string("TRUESIGHT_DB_PATH").unwrap_or_else(|| "truesight.redb".into()),
+        );
+        let db_cache_mb = env_u64("TRUESIGHT_DB_CACHE_MB", 64)?;
 
         let keys = read_keys()?;
         let collector_enabled = env_bool("TRUESIGHT_COLLECTOR_ENABLED", true)?;
@@ -194,8 +159,8 @@ impl Config {
                 value
             }
         };
-        let raw_retention_days = env_u32("TRUESIGHT_RAW_RETENTION_DAYS", 0)?;
-        let snapshot_retention_days = env_u32("TRUESIGHT_SNAPSHOT_RETENTION_DAYS", 180)?;
+        let snapshot_retention_days = env_u32("TRUESIGHT_SNAPSHOT_RETENTION_DAYS", 90)?;
+        let aggregate_retention_days = env_u32("TRUESIGHT_AGGREGATE_RETENTION_DAYS", 90)?;
 
         let lag_report_enabled = env_bool("TRUESIGHT_LAG_REPORT_ENABLED", false)?;
         let telegram = read_telegram()?;
@@ -213,7 +178,8 @@ impl Config {
             log: env_string("TRUESIGHT_LOG")
                 .or_else(|| env_string("RUST_LOG"))
                 .unwrap_or_else(|| DEFAULT_LOG.into()),
-            clickhouse,
+            db_path,
+            db_cache_mb,
             steam,
             collector: CollectorConfig {
                 enabled: collector_enabled,
@@ -240,22 +206,10 @@ impl Config {
                 lambda,
                 min_games: env_u64("TRUESIGHT_MIN_RATED_GAMES", 1)?,
             },
-            raw_retention_days,
             snapshot_retention_days,
+            aggregate_retention_days,
         })
     }
-}
-
-pub fn validate_identifier(value: &str) -> Result<()> {
-    let mut chars = value.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
-        _ => bail!("invalid ClickHouse database name: {value:?}"),
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        bail!("invalid ClickHouse database name: {value:?}");
-    }
-    Ok(())
 }
 
 pub fn split_keys(raw: &str) -> Vec<String> {
@@ -389,16 +343,6 @@ mod tests {
     }
 
     #[test]
-    fn validates_database_names() {
-        assert!(validate_identifier("truesight").is_ok());
-        assert!(validate_identifier("_x1").is_ok());
-        assert!(validate_identifier("1x").is_err());
-        assert!(validate_identifier("a-b").is_err());
-        assert!(validate_identifier("a.b").is_err());
-        assert!(validate_identifier("").is_err());
-    }
-
-    #[test]
     fn parses_boolean_values() {
         for value in ["1", "true", "TRUE", "yes", "on"] {
             assert_eq!(parse_bool(value), Some(true));
@@ -419,17 +363,6 @@ mod tests {
         let debug = format!("{steam:?}");
         assert!(!debug.contains("super-secret-key"));
         assert!(debug.contains("<1 keys>"));
-
-        let clickhouse = ClickHouseConfig {
-            url: "http://localhost:8123".into(),
-            database: "truesight".into(),
-            user: "default".into(),
-            password: "hunter2".into(),
-            timeout: Duration::from_secs(1),
-        };
-        let debug = format!("{clickhouse:?}");
-        assert!(!debug.contains("hunter2"));
-        assert!(debug.contains("[REDACTED]"));
 
         let telegram = TelegramConfig {
             base_url: "https://api.telegram.org".into(),

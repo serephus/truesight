@@ -15,7 +15,7 @@ let
         name = baseNameOf (toString path);
       in
       name != "target"
-      && name != ".clickhouse"
+      && name != "truesight.redb"
       && name != ".direnv"
       && name != "example.json"
       && name != "result";

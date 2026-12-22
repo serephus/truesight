@@ -1,6 +1,6 @@
 //! Hardcoded fallback metadata for every Dota 2 hero.
 //!
-//! This is used when ClickHouse has no hero rows yet, when the Steam
+//! This is used when the database has no hero rows yet, when the Steam
 //! `IEconDOTA2_570/GetHeroes` call is unavailable, or when a newly added hero
 //! has not been fetched yet. Names and IDs are stable; the Steam metadata
 //! refresh overlays fresher data when available.
@@ -1198,6 +1198,15 @@ pub static HEROES: &[HeroInfo] = &[
         primary_attr: "agi",
         attack_type: "Melee",
         roles: &["Carry", "Escape", "Disabler"],
+    },
+    HeroInfo {
+        id: 150,
+        name: "npc_dota_hero_bex",
+        localized_name: "Bex & Bogg",
+        icon: "bex",
+        primary_attr: "int",
+        attack_type: "Ranged",
+        roles: &["Support", "Disabler", "Initiator", "Pusher", "Durable"],
     },
     HeroInfo {
         id: 155,

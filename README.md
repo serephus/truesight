@@ -2,15 +2,16 @@
 
 Dota 2 hero strength ratings from the public ranked match stream.
 
-One process does everything: it tails Steam's public match sequence, stores full
-match details in ClickHouse, fits day/week/month Bradley–Terry ratings, and
-serves a JSON API plus an embedded frontend. There are no subcommands; all
-loops run concurrently and shut down together on SIGTERM/Ctrl-C.
+One process does everything: it tails Steam's public match sequence, stores
+hourly aggregates and rating snapshots in an embedded redb database, fits
+day/week/month Bradley–Terry ratings, and serves a JSON API plus an embedded
+frontend. There are no subcommands; all loops run concurrently and shut down
+together on SIGTERM/Ctrl-C.
 
 ```
-Steam Web API ──► collector ──► ClickHouse ──► ranker ──► hero_ratings
-                     │              │                         │
-                     └── checkpoint └── hourly aggregates     └──► axum API / UI
+Steam Web API ──► collector ──► redb ──► ranker ──► ratings snapshot
+                      │           │                    │
+                      └ checkpoint└ hourly aggregates  └──► axum API / UI
 ```
 
 ## What it collects
@@ -20,10 +21,9 @@ Steam Web API ──► collector ──► ClickHouse ──► ranker ──�
 - No historical backfill. On first boot the collector starts at the newest
   public match sequence. After a restart it resumes from its persisted checkpoint,
   which fills the downtime gap.
-- Every ranked match is stored in full (`raw` JSON, ZSTD-compressed), plus
-  extracted columns and a `match_players` row per player for future features.
 - Rating uses games with 10 players, at least 10 minutes of duration, and no
-  abandons. All matches are still stored.
+  abandons. Ranked games are folded directly into hourly matchup and hero-stat
+  aggregates; unranked games only advance the checkpoint.
 - Multiple Steam keys are rotated automatically with per-key cooldowns on
   429/5xx/invalid-key/network responses.
 
@@ -31,8 +31,8 @@ The collector tracks the live stream with `GetMatchHistory` and adapts its
 request rate to Valve's rate limit.
 
 - Every 10 minutes it fetches the newest public match sequence and keeps a
-  rolling 30-day history of head samples. The history is persisted in
-  `collector_state` and restored at startup:
+  rolling 30-day history of head samples. The history is persisted in the
+  `head_samples` table and restored at startup:
   - `lag_matches = head_seq - cursor`
   - `lag_seconds` is the wall-clock time since the head was at the current
     cursor, interpolated from the head history. This is independent of the
@@ -111,8 +111,12 @@ P(hero_a beats hero_b) = sigmoid(r_a - r_b + gamma * radiant_side)
 - Matches are weighted with an exponential time decay (half-life = window / 2).
 - Standard errors come from the diagonal of the inverse Hessian (Laplace
   approximation).
+- Time decay is applied per hourly aggregate using the anchored window.
 - Each snapshot stores the previous rating and the delta, so the UI can show
   rising/falling heroes.
+- Each period's trending list is frozen after it is computed and refreshed at
+  most once per period (daily for `day`, weekly for `week`, monthly for
+  `month`). A patch change refreshes it immediately.
 - A period is skipped when the anchored window, patch, and latest ingestion time
   are unchanged, so repeated ticks do not create flat duplicate snapshots.
 - If `TRUESIGHT_PATCH_START` is set, every window is clipped to that timestamp,
@@ -126,28 +130,19 @@ lists, derived from the same hourly aggregate table with Beta(1,1) smoothing.
 
 ```bash
 nix develop
-mkdir -p .clickhouse
 
-# Terminal 1: local ClickHouse
-clickhouse server -- \
-  --path="$PWD/.clickhouse/" \
-  --tmp_path="$PWD/.clickhouse/tmp/" \
-  --http_port=8123 --tcp_port=9000
-
-# Terminal 2: run Truesight
 export TRUESIGHT_STEAM_API_KEYS="key1,key2,key3"
 cargo run
 ```
 
-Open <http://127.0.0.1:8080>.
+Open <http://127.0.0.1:8080>. The redb database is created automatically at
+`./truesight.redb` (override with `TRUESIGHT_DB_PATH`).
 
 To develop the API/UI without Steam keys:
 
 ```bash
 TRUESIGHT_COLLECTOR_ENABLED=false TRUESIGHT_RANKER_ENABLED=false cargo run
 ```
-
-The schema is created automatically at startup.
 
 ## Configuration
 
@@ -157,6 +152,8 @@ Everything is environment-driven (no CLI flags).
 |---|---|---|
 | `TRUESIGHT_BIND` | `127.0.0.1:8080` | HTTP listen address |
 | `TRUESIGHT_LOG` / `RUST_LOG` | `info,truesight=debug` | tracing filter |
+| `TRUESIGHT_DB_PATH` | `truesight.redb` | redb database file path |
+| `TRUESIGHT_DB_CACHE_MB` | `64` | redb cache budget in MiB (redb's default is 1024) |
 | `TRUESIGHT_STEAM_API_KEYS` | — | Comma/whitespace-separated keys |
 | `TRUESIGHT_STEAM_API_KEYS_FILE` | — | File containing keys |
 | `TRUESIGHT_STEAM_BASE_URL` | `https://api.steampowered.com` | Override for tests |
@@ -170,15 +167,9 @@ Everything is environment-driven (no CLI flags).
 | `TRUESIGHT_LAG_REPORT_INTERVAL_SECS` | `86400` | Seconds between lag reports |
 | `TRUESIGHT_TELEGRAM_BOT_TOKEN` | — | Bot token used to send reports |
 | `TRUESIGHT_TELEGRAM_BOT_TOKEN_FILE` | — | File containing the bot token |
-| `TRUESIGHT_TELEGRAM_CHAT_ID` | — | Telegram user or chat that receives reports |
+| `TRUESIGHT_TELEGRAM_CHAT_ID` | — | Telegram user or chat that receives reports and collector alerts |
 | `TRUESIGHT_TELEGRAM_BASE_URL` | `https://api.telegram.org` | Override for tests |
 | `TRUESIGHT_TELEGRAM_TIMEOUT_SECS` | `15` | Telegram HTTP timeout |
-| `TRUESIGHT_CLICKHOUSE_URL` | `http://127.0.0.1:8123` | ClickHouse HTTP endpoint |
-| `TRUESIGHT_CLICKHOUSE_DATABASE` | `truesight` | Database name |
-| `TRUESIGHT_CLICKHOUSE_USER` | `default` | ClickHouse user |
-| `TRUESIGHT_CLICKHOUSE_PASSWORD` | empty | ClickHouse password |
-| `TRUESIGHT_CLICKHOUSE_PASSWORD_FILE` | — | File containing the ClickHouse password |
-| `TRUESIGHT_CLICKHOUSE_TIMEOUT_SECS` | `60` | ClickHouse HTTP timeout |
 | `TRUESIGHT_STEAM_TIMEOUT_SECS` | `30` | Steam HTTP timeout |
 | `TRUESIGHT_RANKER_ENABLED` | `true` | Toggle rating fits |
 | `TRUESIGHT_RANK_INTERVAL_SECS` | `300` | Seconds between fits |
@@ -186,15 +177,15 @@ Everything is environment-driven (no CLI flags).
 | `TRUESIGHT_MIN_RATED_GAMES` | `1` | Minimum games published |
 | `TRUESIGHT_PATCH_START` | unset | Unix timestamp of current patch |
 | `TRUESIGHT_PATCH_NAME` | `current` | Patch label |
-| `TRUESIGHT_RAW_RETENTION_DAYS` | `0` | Drop raw JSON column after N days; 0 = keep |
-| `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` | `180` | Delete rating snapshots after N days; 0 = keep |
+| `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` | `90` | Delete rating history older than N days; 0 = keep |
+| `TRUESIGHT_AGGREGATE_RETENTION_DAYS` | `90` | Delete hourly match aggregates older than N days; 0 = keep |
 
 Invalid numeric or boolean values are rejected at startup instead of silently
 falling back to defaults.
 
 Secrets can also be supplied through systemd credentials: if
-`$CREDENTIALS_DIRECTORY` exists, Truesight reads `steam_api_keys`,
-`clickhouse_password`, and `telegram_bot_token` from it.
+`$CREDENTIALS_DIRECTORY` exists, Truesight reads `steam_api_keys` and
+`telegram_bot_token` from it.
 
 ### Daily lag reports
 
@@ -211,10 +202,9 @@ Samples: 288 known, 0 unknown
 Cursor: 123456789
 ```
 
-The head history is restored from `collector_state` on startup, so a normal
-restart no longer produces a misleading maximum from the rate-based fallback.
-If the cursor still predates the retained history (for example on the first run
-after upgrading from an older build), the report says **unknown** instead of
+The head history is restored from `head_samples` on startup, so a normal restart no
+longer produces a misleading maximum from the rate-based fallback. If the cursor
+still predates the retained history, the report says **unknown** instead of
 inventing a rate-based value.
 
 Enable it with `TRUESIGHT_LAG_REPORT_ENABLED=true` and configure
@@ -222,20 +212,23 @@ Enable it with `TRUESIGHT_LAG_REPORT_ENABLED=true` and configure
 are retried after 10 minutes; the accumulated maximum is kept until a report is
 delivered successfully.
 
+The same Telegram credentials are used to alert when the collector encounters a
+match parse error. The collector stops without advancing its checkpoint and
+waits for a restart.
+
 ### Log redaction
 
 Tracing output is wrapped in a redacting writer:
 
-- every configured Steam API key, the ClickHouse password, and the Telegram bot
-  token are replaced with `[REDACTED]`;
+- every configured Steam API key and the Telegram bot token are replaced with
+  `[REDACTED]`;
 - values of sensitive query parameters (`key`, `password`, `token`, `secret`,
   etc.) are masked even if the value was not registered up front;
 - internal `reqwest` URLs are stripped from request errors.
 
-This applies to dependency logs as well. Raw match data is **not** redacted:
-`matches.raw` and `match_players` contain `account_id` when present, but not
-player names — `GetMatchHistoryBySequenceNum` does not return names. If you
-need account IDs dropped or hashed at rest, that is a separate data change.
+This applies to dependency logs as well. Match payloads contain account IDs but
+are not persisted; only hourly aggregate counts, ratings, and hero metadata are
+stored.
 
 ## NixOS module
 
@@ -273,12 +266,11 @@ The flake exports `nixosModules.default`:
               start = 1760000000;       # unix timestamp
             };
 
-            # Local managed ClickHouse (default). Set enable = false to use an
-            # external instance and configure `clickhouse.url`.
-            clickhouse.enable = true;
+            # Default: keep rating history for 90 days (0 = forever).
+            snapshotRetentionDays = 90;
 
-            # Optional: keep rating snapshots for 180 days (0 = forever).
-            snapshotRetentionDays = 180;
+            # Default: keep hourly match aggregates for 90 days (0 = forever).
+            aggregateRetentionDays = 90;
 
             # Optional reverse proxy with TLS:
             # nginx.enable = true;
@@ -293,10 +285,10 @@ The flake exports `nixosModules.default`:
 }
 ```
 
-The module creates a `truesight` system user, starts a local ClickHouse server
-(listening on 127.0.0.1), wires dependencies/restarts, loads secrets through
-systemd credentials, and applies systemd hardening. The ClickHouse data lives in
-`/var/lib/clickhouse`.
+The module creates a `truesight` system user, manages
+`/var/lib/truesight/truesight.redb` through systemd's `StateDirectory`, wires
+dependencies/restarts, loads secrets through systemd credentials, and applies
+systemd hardening.
 
 ## HTTP API
 
@@ -304,67 +296,76 @@ systemd credentials, and applies systemd hardening. The ClickHouse data lives in
 |---|---|
 | `GET /api/health` | Uptime, checkpoint, stored match count, snapshot times |
 | `GET /api/heroes?period=day\|week\|month` | Latest hero leaderboard |
-| `GET /api/trending?period=day\|week\|month&limit=5` | Top rating risers versus the previous snapshot |
+| `GET /api/trending?period=day\|week\|month&limit=5` | Top rating risers for the frozen period trending list |
+| `GET /api/stats?period=day\|week\|month` | Hourly aggregate game statistics, mode ratios, and hero pick/win rates |
+| `GET /api/stats/heroes/{hero_id}?period=…` | Hourly pick/win-rate series for one hero (Ranked All Pick) |
 | `GET /api/heroes/{hero_id}?period=…&min_games=20` | Hero detail, history, counters |
 
 Hero responses include the anchored `window_start` and `window_end` timestamps.
 
-`/api/trending` returns the heroes with the largest positive `delta` (rating
-change versus the previous snapshot) in the newest snapshot for the selected
-period. Heroes are already filtered by `TRUESIGHT_MIN_RATED_GAMES` at fit time.
-`limit` defaults to 5 and is clamped to 50.
+`/api/trending` returns the heroes with the largest positive `delta` in the
+period's frozen trending list. The list is updated at most once per period
+(daily/weekly/monthly) or when the patch changes, so it stays stable between
+refreshes. `limit` defaults to 5 and is clamped to 50.
+
+`/api/stats` returns hourly buckets over the anchored period window. Total games
+played and game-mode ratios count all public matches and all `(lobby_type,
+game_mode)` combinations. Average game duration, hero pick rate (picks divided
+by total hero picks), and hero win rate only count Ranked All Pick matches.
 
 The frontend is embedded in the binary (`assets/`), so no Node build step or
-static file deployment is required. The UI is a single leaderboard with search,
-day/week/month switching, a trending-risers row, and a hero detail modal. Hero objects include `localized_name`,
+static file deployment is required. The UI has three top-level tabs — **Hero
+strength** (the searchable leaderboard), **Trending**, and **Game stats** — with
+day/week/month period sub-tabs, plus a hero detail modal. Hero objects include `localized_name`,
 `icon`, `icon_url`, `primary_attr`, `attack_type`, and `roles`, loaded from
 Steam's `IEconDOTA2_570/GetHeroes` endpoint. Hero metadata is refreshed even
 when the match collector is disabled, as long as Steam keys are configured.
 
 A compiled-in snapshot of every hero is also used as a fallback: missing rows
 are seeded into the `heroes` table at startup, and the API merges the fallback
-with ClickHouse metadata on read. A Steam refresh always takes precedence.
+with stored metadata on read. A Steam refresh always takes precedence.
 
-## ClickHouse tables
+## redb tables
 
-| Table | Engine | Purpose |
-|---|---|---|
-| `matches` | `ReplacingMergeTree` | Full match rows + raw JSON |
-| `raw_matches` | `ReplacingMergeTree` | Unparsable payloads kept for reparse |
-| `match_players` | `ReplacingMergeTree` | Per-player detail (items, GPM/XPM, damage, …) |
-| `hero_matchups_hourly` | `SummingMergeTree` | Cross-team pair counts per hour |
-| `hero_stats_hourly` | `SummingMergeTree` | Hero wins/games per hour |
-| `heroes` | `ReplacingMergeTree` | Hero metadata from Steam |
-| `collector_state` | `ReplacingMergeTree` | Sequence checkpoint |
-| `hero_ratings` | `MergeTree` | Rating snapshots per period |
-| `rating_models` | `MergeTree` | Fit metadata (radiant edge, iterations, …) |
+| Table | Key | Value | Purpose |
+|---|---|---|---|
+| `collector_state` | `()` | `CollectorState` | Collector cursor + match counts (singleton row) |
+| `head_samples` | sequence (`u64`) | timestamp (`u64`) | Collector head history, ordered by sequence |
+| `heroes` | hero id (`u16`) | `HeroRow` | Hero metadata from Steam |
+| `hero_matchups_hourly` | `(hour, hero_lo, hero_hi)` | `MatchupCounts` | Cross-team pair counts per hour |
+| `hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Hero wins/games per hour (rateable) |
+| `game_stats_hourly` | `hour` | `HourlyGameStats` | All matches, Ranked All Pick duration, and hero picks per hour |
+| `game_modes_hourly` | `(hour, lobby_type, game_mode)` | `u64` | Match count per lobby/game-mode combination per hour |
+| `ranked_hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Ranked All Pick hero picks/wins per hour |
+| `ratings` | `RatingPeriod` | `SnapshotRecord` | Latest rating model + hero leaderboard |
+| `trending` | `RatingPeriod` | `TrendingRecord` | Frozen trending-riser list per period |
+| `rating_history` | `(RatingPeriod, patch, hero_id, computed_at)` | `HistoryRecord` | Rating history per hero |
 
-Runtime reads and writes use the official `clickhouse` Rust crate: typed
-`RowBinary` rows, bound query parameters, and `Identifier` binds for table
-names instead of hand-built SQL values or `JSONEachRow`. Schema creation is
-still expressed as idempotent DDL.
-
-Inserts are idempotent for crash replay: each batch uses a deterministic
-`insert_deduplication_token` derived from its sequence range.
+Structured values implement redb's `Value` trait with a compact little-endian
+binary encoding; `RatingPeriod` implements both `Value` and `Key` as a
+one-byte enum discriminant. Keys are not duplicated inside stored values
+(hero ids, rating periods, and history timestamps come from the key). All
+tables are typed — storage no longer uses JSON. Collector batches update the
+hourly aggregates, checkpoint, and stats in a single write transaction, so
+replaying a batch after a crash cannot double-count.
 
 ## Operational notes
 
+- redb defaults to a 1 GiB cache; Truesight caps it at 64 MiB by default
+  (`TRUESIGHT_DB_CACHE_MB`) to keep memory usage predictable.
 - A full ranked stream is roughly 1M matches/day. Hourly pre-aggregation keeps
-  rating fits cheap: a month fit scans a few million aggregate rows, not the raw
-  player table.
-- Raw JSON is the dominant storage cost (roughly 10–20 GB/day before
-  compression). Set `TRUESIGHT_RAW_RETENTION_DAYS` if you only need recent
-  payloads; structured rows and hourly aggregates are kept.
+  rating fits cheap: a month fit scans a few million aggregate rows instead of
+  raw match payloads.
 - Windows are clipped to the current patch when `TRUESIGHT_PATCH_START` is set.
   Patch boundaries are approximate to the hour.
 - The API is read-only and unauthenticated. Keep the default localhost bind and
   put nginx in front for public deployments.
-- Steam's sequence endpoint is global; unranked matches are skipped but still
-  advance the checkpoint, so the collector never gets stuck on them.
-- Fetching and parsing are decoupled. Payloads the parser rejects (for example
-  after an API change) are stored in `raw_matches`, then the checkpoint advances.
-  On startup, Truesight retries those payloads with the current parser, so a
-  parser fix recovers them without re-fetching from Steam.
+- Steam's sequence endpoint is global; unranked/non-All-Pick matches still
+  advance the checkpoint and contribute to aggregate game/mode statistics, but
+  only rated Ranked All Pick matches feed the rating aggregates.
+- Malformed payloads stop the collector without advancing the checkpoint and
+  send a Telegram notification when Telegram is configured; fix the parser and
+  restart to resume.
 
 ## Model limitations
 
@@ -372,13 +373,12 @@ Inserts are idempotent for crash replay: each batch uses a deterministic
   modelled yet; the pair pseudo-likelihood also makes the displayed standard
   errors indicative rather than exact match-level confidence intervals.
 - Patch boundaries are applied at the hourly aggregate granularity.
-- The schema is created idempotently at boot, but there is no migration
+- The redb schema is created automatically at boot, but there is no migration
   framework yet. Recreate the database after incompatible schema changes.
-- `TRUESIGHT_RAW_RETENTION_DAYS` is applied when the `matches` and
-  `raw_matches` tables are created; changing it later does not retrofit a column
-  TTL.
-- `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` is applied when the rating tables are
-  created; existing tables are not modified automatically.
+- `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` prunes `rating_history`; the latest
+  per-period snapshot is always kept.
+- `TRUESIGHT_AGGREGATE_RETENTION_DAYS` prunes old rows from the hourly
+  aggregate tables; pruning runs daily in the ranker and at startup.
 
 ## Development
 

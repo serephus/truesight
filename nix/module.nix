@@ -10,7 +10,6 @@
 let
   cfg = config.services.truesight;
   bool = lib.boolToString;
-  clickhouseManaged = cfg.clickhouse.enable && config.services.clickhouse.enable;
 in
 {
   options.services.truesight = {
@@ -66,6 +65,12 @@ in
       type = lib.types.str;
       default = "info,truesight=debug";
       description = "Tracing filter (`RUST_LOG` syntax).";
+    };
+
+    dbCacheMb = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 64;
+      description = "redb page cache budget in MiB. redb's own default is 1024 MiB.";
     };
 
     steamApiKeysFile = lib.mkOption {
@@ -135,7 +140,7 @@ in
       chatId = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Telegram user or chat id that receives lag reports.";
+        description = "Telegram user or chat id that receives reports and collector alerts.";
       };
     };
 
@@ -178,54 +183,19 @@ in
       };
     };
 
-    clickhouse = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Run a local ClickHouse server managed by NixOS.";
-      };
-      url = lib.mkOption {
-        type = lib.types.str;
-        default = "http://127.0.0.1:8123";
-        description = "ClickHouse HTTP endpoint.";
-      };
-      database = lib.mkOption {
-        type = lib.types.str;
-        default = "truesight";
-        description = "Database name.";
-      };
-      user = lib.mkOption {
-        type = lib.types.str;
-        default = "default";
-        description = "ClickHouse user.";
-      };
-      passwordFile = lib.mkOption {
-        type = lib.types.nullOr lib.types.path;
-        default = null;
-        description = "File containing the ClickHouse password, loaded as a systemd credential.";
-      };
-      serverConfig = lib.mkOption {
-        type = lib.types.attrs;
-        default = { };
-        description = "Extra ClickHouse server configuration merged into the managed instance.";
-      };
-    };
-
-    rawRetentionDays = lib.mkOption {
+    snapshotRetentionDays = lib.mkOption {
       type = lib.types.ints.unsigned;
-      default = 0;
+      default = 90;
       description = ''
-        Drop the raw match JSON column after this many days (structured columns
-        and aggregates are kept). 0 keeps raw payloads forever.
+        Delete rating history older than this many days. 0 keeps history forever.
       '';
     };
 
-    snapshotRetentionDays = lib.mkOption {
+    aggregateRetentionDays = lib.mkOption {
       type = lib.types.ints.unsigned;
-      default = 180;
+      default = 90;
       description = ''
-        Delete rating snapshots after this many days. 0 keeps snapshots forever.
-        Existing tables created before this option was added are not modified.
+        Delete hourly match aggregates older than this many days. 0 keeps aggregates forever.
       '';
     };
 
@@ -302,28 +272,11 @@ in
     };
     users.groups.${cfg.group} = { };
 
-    services.clickhouse = lib.mkIf cfg.clickhouse.enable {
-      enable = lib.mkDefault true;
-      serverConfig = lib.mkMerge [
-        {
-          listen_host = lib.mkDefault "127.0.0.1";
-          http_port = lib.mkDefault 8123;
-          tcp_port = lib.mkDefault 9000;
-          logger = lib.mkDefault {
-            console = 1;
-            level = "information";
-          };
-        }
-        cfg.clickhouse.serverConfig
-      ];
-    };
-
     systemd.services.truesight = {
       description = "Truesight Dota 2 hero ratings";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ] ++ lib.optional clickhouseManaged "clickhouse.service";
-      after = [ "network-online.target" ] ++ lib.optional clickhouseManaged "clickhouse.service";
-      requires = lib.optional clickhouseManaged "clickhouse.service";
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
 
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/truesight";
@@ -333,12 +286,11 @@ in
         RestartSec = 5;
         TimeoutStopSec = 20;
         UMask = "0077";
+        StateDirectory = "truesight";
 
         LoadCredential =
           lib.optional (cfg.steamApiKeysFile != null)
             "steam_api_keys:${toString cfg.steamApiKeysFile}"
-          ++ lib.optional (cfg.clickhouse.passwordFile != null)
-            "clickhouse_password:${toString cfg.clickhouse.passwordFile}"
           ++ lib.optional (cfg.telegram.botTokenFile != null)
             "telegram_bot_token:${toString cfg.telegram.botTokenFile}";
 
@@ -346,9 +298,8 @@ in
           [
             "TRUESIGHT_BIND=${cfg.bind}:${toString cfg.port}"
             "TRUESIGHT_LOG=${cfg.logLevel}"
-            "TRUESIGHT_CLICKHOUSE_URL=${cfg.clickhouse.url}"
-            "TRUESIGHT_CLICKHOUSE_DATABASE=${cfg.clickhouse.database}"
-            "TRUESIGHT_CLICKHOUSE_USER=${cfg.clickhouse.user}"
+            "TRUESIGHT_DB_PATH=/var/lib/truesight/truesight.redb"
+            "TRUESIGHT_DB_CACHE_MB=${toString cfg.dbCacheMb}"
             "TRUESIGHT_COLLECTOR_ENABLED=${bool cfg.collector.enable}"
             "TRUESIGHT_POLL_INTERVAL_MS=${toString cfg.collector.pollIntervalMs}"
             "TRUESIGHT_MIN_POLL_INTERVAL_MS=${toString cfg.collector.minPollIntervalMs}"
@@ -360,8 +311,8 @@ in
             "TRUESIGHT_RANK_INTERVAL_SECS=${toString cfg.ranker.interval}"
             "TRUESIGHT_REGULARIZATION=${toString cfg.ranker.lambda}"
             "TRUESIGHT_MIN_RATED_GAMES=${toString cfg.ranker.minGames}"
-            "TRUESIGHT_RAW_RETENTION_DAYS=${toString cfg.rawRetentionDays}"
             "TRUESIGHT_SNAPSHOT_RETENTION_DAYS=${toString cfg.snapshotRetentionDays}"
+            "TRUESIGHT_AGGREGATE_RETENTION_DAYS=${toString cfg.aggregateRetentionDays}"
           ]
           ++ lib.optional (cfg.collector.startSeq != null)
             "TRUESIGHT_START_SEQ=${toString cfg.collector.startSeq}"

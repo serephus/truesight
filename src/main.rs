@@ -1,4 +1,4 @@
-mod ch;
+mod codec;
 mod collector;
 mod config;
 mod hero_data;
@@ -9,14 +9,14 @@ mod ranker;
 mod rating;
 mod redact;
 mod steam;
+mod storage;
 mod telegram;
 mod tls;
 mod web;
 
 use anyhow::{Context, Result, bail};
-use ch::ClickHouse;
 use config::Config;
-use std::time::Duration;
+use storage::Store;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
@@ -26,18 +26,13 @@ use tracing_subscriber::EnvFilter;
 async fn main() -> Result<()> {
     let cfg = Config::load()?;
     let redactor = redact::Redactor::new(
-        cfg.steam
-            .keys
-            .iter()
-            .cloned()
-            .chain(std::iter::once(cfg.clickhouse.password.clone()))
-            .chain(
-                cfg.collector
-                    .lag_report
-                    .telegram
-                    .as_ref()
-                    .map(|telegram| telegram.bot_token.clone()),
-            ),
+        cfg.steam.keys.iter().cloned().chain(
+            cfg.collector
+                .lag_report
+                .telegram
+                .as_ref()
+                .map(|telegram| telegram.bot_token.clone()),
+        ),
     );
     init_tracing(&cfg.log, redactor);
 
@@ -50,23 +45,25 @@ async fn main() -> Result<()> {
         git_sha = env!("TRUESIGHT_GIT_SHA"),
         build_date = env!("TRUESIGHT_BUILD_DATE"),
         bind = %cfg.bind,
-        database = %cfg.clickhouse.database,
+        db_path = %cfg.db_path.display(),
+        db_cache_mb = cfg.db_cache_mb,
         patch = cfg.ranker.patch.as_ref().map(|p| p.name.as_str()).unwrap_or(""),
         keys = cfg.steam.keys.len(),
-        raw_retention_days = cfg.raw_retention_days,
         snapshot_retention_days = cfg.snapshot_retention_days,
+        aggregate_retention_days = cfg.aggregate_retention_days,
         "starting truesight"
     );
 
-    let ch = ClickHouse::new(
-        &cfg.clickhouse.url,
-        &cfg.clickhouse.database,
-        &cfg.clickhouse.user,
-        &cfg.clickhouse.password,
-        cfg.clickhouse.timeout,
-    )?;
-    migrate_with_retry(&ch, cfg.raw_retention_days, cfg.snapshot_retention_days).await?;
-    if let Err(error) = heroes::seed_fallback(&ch).await {
+    let db_cache_bytes = usize::try_from(cfg.db_cache_mb.saturating_mul(1024 * 1024))
+        .context("TRUESIGHT_DB_CACHE_MB is too large")?;
+    let store = Store::open(&cfg.db_path, db_cache_bytes)?;
+    if let Err(error) = store.prune_history(cfg.snapshot_retention_days) {
+        warn!(error = %format!("{error:#}"), "failed to prune old rating history");
+    }
+    if let Err(error) = store.prune_aggregates(cfg.aggregate_retention_days) {
+        warn!(error = %format!("{error:#}"), "failed to prune old hourly aggregates");
+    }
+    if let Err(error) = heroes::seed_fallback(&store) {
         warn!(error = %format!("{error:#}"), "failed to seed hardcoded hero metadata; web will use the built-in fallback");
     }
 
@@ -80,7 +77,7 @@ async fn main() -> Result<()> {
     let mut tasks = JoinSet::new();
 
     if let Some(steam) = steam.clone() {
-        tasks.spawn(heroes::run(ch.clone(), steam.clone(), ct.clone()));
+        tasks.spawn(heroes::run(store.clone(), steam.clone(), ct.clone()));
     } else {
         warn!("no Steam API keys; hero metadata will not be loaded");
     }
@@ -90,7 +87,7 @@ async fn main() -> Result<()> {
             .clone()
             .context("collector is enabled but no Steam client could be built")?;
         tasks.spawn(collector::run(
-            ch.clone(),
+            store.clone(),
             steam,
             cfg.collector.clone(),
             ct.clone(),
@@ -99,19 +96,19 @@ async fn main() -> Result<()> {
         warn!("collector disabled; no new matches will be ingested");
     }
 
-    {
-        let ch = ch.clone();
-        let ct = ct.clone();
-        tasks.spawn(async move { collector::reparse_then_wait(&ch, &ct).await });
-    }
-
     if cfg.ranker.enabled {
-        tasks.spawn(ranker::run(ch.clone(), cfg.ranker.clone(), ct.clone()));
+        tasks.spawn(ranker::run(
+            store.clone(),
+            cfg.ranker.clone(),
+            cfg.snapshot_retention_days,
+            cfg.aggregate_retention_days,
+            ct.clone(),
+        ));
     } else {
         warn!("ranker disabled; ratings will not be refreshed");
     }
 
-    let state = web::AppState::new(ch);
+    let state = web::AppState::new(store);
     tasks.spawn(web::serve(state, cfg.bind, ct.clone()));
 
     let mut failed = false;
@@ -158,31 +155,6 @@ async fn main() -> Result<()> {
         bail!("one or more service tasks failed");
     }
     Ok(())
-}
-
-async fn migrate_with_retry(
-    ch: &ClickHouse,
-    raw_retention_days: u32,
-    snapshot_retention_days: u32,
-) -> Result<()> {
-    let mut last_error = None;
-    for attempt in 1..=30 {
-        match ch
-            .migrate(raw_retention_days, snapshot_retention_days)
-            .await
-        {
-            Ok(()) => {
-                info!("ClickHouse schema is ready");
-                return Ok(());
-            }
-            Err(error) => {
-                warn!(attempt, error = %format!("{error:#}"), "ClickHouse not ready, retrying");
-                last_error = Some(error);
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-        }
-    }
-    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("failed to initialize ClickHouse")))
 }
 
 fn init_tracing(filter: &str, redactor: redact::Redactor) {
