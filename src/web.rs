@@ -39,8 +39,6 @@ const PAIR_CACHE_TTL: Duration = Duration::from_secs(60);
 const HERO_META_CACHE_TTL: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
-const DEFAULT_TRENDING_LIMIT: usize = 5;
-const MAX_TRENDING_LIMIT: usize = 50;
 const REQUEST_ID_HEADER: &str = "x-request-id";
 static REQUEST_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -103,7 +101,6 @@ pub fn router(state: AppState) -> Router {
         .route("/static/style.css", get(style_css))
         .route("/api/health", get(health))
         .route("/api/heroes", get(heroes))
-        .route("/api/trending", get(trending))
         .route("/api/heroes/{hero_id}", get(hero_detail))
         .layer(CompressionLayer::new())
         .layer(TimeoutLayer::with_status_code(
@@ -222,12 +219,6 @@ struct HeroQuery {
     min_games: Option<u64>,
 }
 
-#[derive(Deserialize)]
-struct TrendingQuery {
-    period: Option<String>,
-    limit: Option<usize>,
-}
-
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
@@ -293,8 +284,6 @@ struct HeroDto {
     games: u64,
     wins: u64,
     win_rate: f64,
-    prev_rating: f64,
-    delta: f64,
     rank: u16,
 }
 
@@ -318,8 +307,6 @@ fn hero_dto(row: RatingRecord, meta: Option<&HeroMeta>) -> HeroDto {
         games: row.games,
         wins: row.wins,
         win_rate: row.win_rate,
-        prev_rating: row.prev_rating,
-        delta: row.delta,
         rank: row.rank,
     }
 }
@@ -368,54 +355,6 @@ async fn heroes(
         matches: model.matches,
         converged: model.converged,
         radiant_advantage: model.radiant_advantage,
-        heroes,
-    }))
-}
-
-#[derive(Serialize)]
-struct TrendingResponse {
-    period: &'static str,
-    computed_at: u32,
-    patch: String,
-    window_start: u32,
-    window_end: u32,
-    heroes: Vec<HeroDto>,
-}
-
-async fn trending(
-    State(state): State<AppState>,
-    Query(query): Query<TrendingQuery>,
-) -> Result<Json<TrendingResponse>, ApiError> {
-    let period = parse_period(query.period.as_deref())?;
-    let limit = query
-        .limit
-        .unwrap_or(DEFAULT_TRENDING_LIMIT)
-        .clamp(1, MAX_TRENDING_LIMIT);
-    let Some(snapshot) = load_snapshot(&state, period)? else {
-        return Ok(Json(TrendingResponse {
-            period: period.as_str(),
-            computed_at: 0,
-            patch: String::new(),
-            window_start: 0,
-            window_end: 0,
-            heroes: Vec::new(),
-        }));
-    };
-    let model = snapshot.model;
-    let meta = hero_meta(&state).await;
-    let heroes = select_trending(snapshot.ratings, limit)
-        .into_iter()
-        .map(|row| {
-            let hero_id = row.hero_id;
-            hero_dto(row, meta.get(&hero_id))
-        })
-        .collect();
-    Ok(Json(TrendingResponse {
-        period: period.as_str(),
-        computed_at: model.computed_at,
-        patch: model.patch.clone(),
-        window_start: model.window_start,
-        window_end: effective_window_end(&model),
         heroes,
     }))
 }
@@ -551,20 +490,6 @@ fn effective_window_end(model: &ModelRecord) -> u32 {
     } else {
         model.window_end
     }
-}
-
-/// Picks the heroes with the largest positive rating change versus their
-/// previous snapshot. Ties fall back to the higher current rating so the order
-/// is deterministic.
-fn select_trending(mut rows: Vec<RatingRecord>, limit: usize) -> Vec<RatingRecord> {
-    rows.retain(|row| row.delta > 0.0 && row.delta.is_finite());
-    rows.sort_by(|a, b| {
-        b.delta
-            .total_cmp(&a.delta)
-            .then_with(|| b.rating.total_cmp(&a.rating))
-    });
-    rows.truncate(limit);
-    rows
 }
 
 async fn pair_rows(
@@ -776,49 +701,6 @@ mod tests {
         assert!(icon_url("bad\"slug").ends_with("/badslug.png"));
         assert!(!icon_url("bad\"slug").contains('"'));
         assert_eq!(icon_url(""), "");
-    }
-
-    fn rating_row(hero_id: u16, rating: f64, delta: f64) -> RatingRecord {
-        RatingRecord {
-            hero_id,
-            rating,
-            rating_se: 0.0,
-            games: 100,
-            wins: 50,
-            win_rate: 0.5,
-            prev_rating: rating - delta,
-            delta,
-            rank: 0,
-        }
-    }
-
-    #[test]
-    fn trending_keeps_positive_risers_in_delta_order() {
-        let rows = vec![
-            rating_row(1, 1600.0, 0.0),
-            rating_row(2, 1550.0, 30.0),
-            rating_row(3, 1500.0, 50.0),
-            rating_row(4, 1500.0, -10.0),
-            rating_row(5, 1500.0, f64::NAN),
-            rating_row(6, 1510.0, 50.0),
-        ];
-        let ids: Vec<u16> = select_trending(rows, 10)
-            .into_iter()
-            .map(|row| row.hero_id)
-            .collect();
-        assert_eq!(ids, vec![6, 3, 2]);
-    }
-
-    #[test]
-    fn trending_truncates_to_the_limit() {
-        let rows = vec![rating_row(1, 1500.0, 10.0), rating_row(2, 1500.0, 20.0)];
-        assert_eq!(select_trending(rows, 1).len(), 1);
-    }
-
-    #[test]
-    fn trending_is_empty_without_risers() {
-        let rows = vec![rating_row(1, 1500.0, 0.0), rating_row(2, 1500.0, -5.0)];
-        assert!(select_trending(rows, 5).is_empty());
     }
 
     #[test]

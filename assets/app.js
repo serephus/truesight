@@ -12,9 +12,6 @@ const el = {
   meta: $("meta"),
   error: $("error"),
   summary: $("summary"),
-  trendingPeriod: $("trending-period"),
-  trendingNote: $("trending-note"),
-  trendingCards: $("trending-cards"),
   heroRows: $("hero-rows"),
   search: $("search"),
   modal: $("modal"),
@@ -48,13 +45,6 @@ function heroIcon(icon, cls = "", iconUrl = "") {
   const url = iconUrl || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : "");
   if (!url) return `<span class="hero-icon ${cls}"></span>`;
   return `<img class="hero-icon ${cls}" loading="lazy" alt="" src="${esc(url)}">`;
-}
-
-function deltaHtml(delta) {
-  const value = Number(delta || 0);
-  if (Math.abs(value) < 0.05) return `<span class="delta-flat">0</span>`;
-  const cls = value > 0 ? "delta-up" : "delta-down";
-  return `<span class="${cls}">${value > 0 ? "+" : ""}${value.toFixed(0)}</span>`;
 }
 
 function formatTime(unix) {
@@ -100,44 +90,6 @@ async function loadHeroes() {
   }
 }
 
-async function loadTrending() {
-  const data = await api(`/api/trending?period=${state.period}&limit=5`);
-  renderTrending(data);
-}
-
-function periodLabel() {
-  if (state.period === "week") return "this week";
-  if (state.period === "month") return "this month";
-  return "today";
-}
-
-function renderTrending(data) {
-  el.trendingPeriod.textContent = periodLabel();
-  const windowEnd = data.window_end || data.computed_at;
-  el.trendingNote.textContent = data.window_start && windowEnd
-    ? `${formatTime(data.window_start)} → ${formatTime(windowEnd)}`
-    : "";
-  const heroes = data.heroes || [];
-  if (!heroes.length) {
-    el.trendingCards.innerHTML = `<p class="muted trending-empty">No rising heroes for this period yet.</p>`;
-    return;
-  }
-  el.trendingCards.innerHTML = heroes.map((hero) => {
-    const winRate = Math.max(0, Math.min(1, Number(hero.win_rate || 0)));
-    return `<button class="trend-card" type="button" data-hero="${hero.hero_id}">
-      ${heroIcon(hero.icon, "", hero.icon_url)}
-      <span class="trend-body">
-        <span class="trend-name">${esc(hero.localized_name || `#${hero.hero_id}`)}</span>
-        <span class="trend-sub">${num(hero.rating)} rating · ${(winRate * 100).toFixed(1)}% WR</span>
-      </span>
-      <span class="trend-delta delta-up">+${num(hero.delta)}</span>
-    </button>`;
-  }).join("");
-  el.trendingCards.querySelectorAll("button[data-hero]").forEach((card) => {
-    card.addEventListener("click", () => openHero(Number(card.dataset.hero)));
-  });
-}
-
 function renderMeta(data) {
   const patch = data.patch ? `<span>Patch <b>${esc(data.patch)}</b></span>` : "";
   const adv = Number(data.radiant_advantage || 0);
@@ -155,7 +107,7 @@ function renderMeta(data) {
   el.summary.innerHTML = [
     `<span><b>${periodLabel}</b> window${windowRange ? ` · ${windowRange}` : ""}</span>`,
     `<span>Ratings from Bradley–Terry over cross-team hero pairs</span>`,
-    data.converged === false ? `<span class="delta-down">last fit did not fully converge</span>` : "",
+    data.converged === false ? `<span class="warn">last fit did not fully converge</span>` : "",
   ].filter(Boolean).join("");
 }
 
@@ -172,7 +124,7 @@ function filteredHeroes() {
 function renderLeaderboard() {
   const heroes = filteredHeroes();
   if (!heroes.length) {
-    el.heroRows.innerHTML = `<tr><td colspan="7" class="muted" style="padding:28px 16px">
+    el.heroRows.innerHTML = `<tr><td colspan="6" class="muted" style="padding:28px 16px">
       No ratings for this period yet. The collector needs some public ranked matches first.
     </td></tr>`;
     return;
@@ -194,7 +146,6 @@ function renderLeaderboard() {
       </td>
       <td class="num"><span class="rating">${num(hero.rating)}</span></td>
       <td class="num rating-se">±${num(hero.rating_se)}</td>
-      <td class="num">${deltaHtml(hero.delta)}</td>
       <td class="num">${num(hero.games)}</td>
       <td class="num">${(winRate * 100).toFixed(1)}%
         <span class="winrate-bar"><span style="width:${winRate * 100}%"></span></span>
@@ -234,7 +185,7 @@ function detailHtml(detail) {
       </div>
       <div class="big-rating">
         <div class="rating">${num(hero.rating)}</div>
-        <div class="rating-se">±${num(hero.rating_se)} · ${deltaHtml(hero.delta)}</div>
+        <div class="rating-se">±${num(hero.rating_se)}</div>
       </div>
     </div>
     <div class="detail-stats">
@@ -305,18 +256,13 @@ function closeModal() {
   target?.focus?.();
 }
 
-function refresh() {
-  loadHeroes().catch(showError);
-  loadTrending().catch(showError);
-}
-
 function setPeriod(period) {
   state.period = period;
   document.querySelectorAll("#periods .tab").forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.period === period);
   });
   closeModal();
-  refresh();
+  loadHeroes().catch(showError);
 }
 
 document.querySelectorAll("#periods .tab").forEach((tab) => {
@@ -333,10 +279,10 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeModal();
 });
 
-refresh();
+loadHeroes().catch(showError);
 setInterval(() => {
-  if (!document.hidden) refresh();
+  if (!document.hidden) loadHeroes().catch(showError);
 }, 60_000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refresh();
+  if (!document.hidden) loadHeroes().catch(showError);
 });

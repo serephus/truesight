@@ -358,8 +358,6 @@ pub struct RatingRecord {
     pub games: u64,
     pub wins: u64,
     pub win_rate: f64,
-    pub prev_rating: f64,
-    pub delta: f64,
     pub rank: u16,
 }
 

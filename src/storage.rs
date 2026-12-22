@@ -532,8 +532,6 @@ mod tests {
             games: 10,
             wins: 6,
             win_rate: 0.6,
-            prev_rating: 1_540.0,
-            delta: 10.0,
             rank: 1,
         };
         let snapshot = SnapshotRecord {

@@ -142,14 +142,6 @@ fn rank_period(store: &Store, cfg: &RankerConfig, period: Period, anchor: u32) -
         .map(|snapshot| snapshot.model.computed_at)
         .unwrap_or(0);
     let computed_at = now.max(last_computed_at.saturating_add(1));
-    let previous_ratings: &[RatingRecord] = match previous_snapshot.as_ref() {
-        Some(snapshot)
-            if snapshot.model.patch == patch && snapshot.model.computed_at < computed_at =>
-        {
-            &snapshot.ratings
-        }
-        _ => &[],
-    };
 
     let mut rated: Vec<_> = fit
         .ratings
@@ -161,23 +153,14 @@ fn rank_period(store: &Store, cfg: &RankerConfig, period: Period, anchor: u32) -
     let rows: Vec<RatingRecord> = rated
         .iter()
         .enumerate()
-        .map(|(index, rating)| {
-            let previous = previous_ratings
-                .iter()
-                .find(|p| p.hero_id == rating.hero_id)
-                .map(|p| p.rating)
-                .unwrap_or(rating.rating);
-            RatingRecord {
-                hero_id: rating.hero_id,
-                rating: rating.rating,
-                rating_se: rating.rating_se,
-                games: rating.games,
-                wins: rating.wins,
-                win_rate: rating.win_rate,
-                prev_rating: previous,
-                delta: rating.rating - previous,
-                rank: (index + 1).min(u16::MAX as usize) as u16,
-            }
+        .map(|(index, rating)| RatingRecord {
+            hero_id: rating.hero_id,
+            rating: rating.rating,
+            rating_se: rating.rating_se,
+            games: rating.games,
+            wins: rating.wins,
+            win_rate: rating.win_rate,
+            rank: (index + 1).min(u16::MAX as usize) as u16,
         })
         .collect();
 
