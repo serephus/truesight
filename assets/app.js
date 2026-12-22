@@ -1,4 +1,5 @@
 const state = {
+  view: "strength",
   period: "day",
   heroes: [],
   search: "",
@@ -12,8 +13,10 @@ const el = {
   meta: $("meta"),
   error: $("error"),
   summary: $("summary"),
+  strengthView: $("view-strength"),
+  trendingView: $("view-trending"),
   trendingPeriod: $("trending-period"),
-  trendingNote: $("trending-note"),
+  trendingSummary: $("trending-summary"),
   trendingCards: $("trending-cards"),
   heroRows: $("hero-rows"),
   search: $("search"),
@@ -114,9 +117,19 @@ function periodLabel() {
 function renderTrending(data) {
   el.trendingPeriod.textContent = periodLabel();
   const windowEnd = data.window_end || data.computed_at;
-  el.trendingNote.textContent = data.window_start && windowEnd
-    ? `${formatTime(data.window_start)} → ${formatTime(windowEnd)}`
+  const windowRange = data.window_start && windowEnd
+    ? `<span>Window <b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b></span>`
     : "";
+  const patch = data.patch ? `<span>Patch <b>${esc(data.patch)}</b></span>` : "";
+  const refresh = state.period === "week"
+    ? "once per week"
+    : state.period === "month" ? "once per month" : "once per day";
+  el.trendingSummary.innerHTML = [
+    `<span>Updated <b>${formatTime(data.computed_at)}</b></span>`,
+    windowRange,
+    patch,
+    `<span>Refreshes <b>${refresh}</b></span>`,
+  ].filter(Boolean).join("");
   const heroes = data.heroes || [];
   if (!heroes.length) {
     el.trendingCards.innerHTML = `<p class="muted trending-empty">No rising heroes for this period yet.</p>`;
@@ -310,6 +323,17 @@ function refresh() {
   loadTrending().catch(showError);
 }
 
+function setView(view) {
+  state.view = view;
+  document.querySelectorAll("#views .view-tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.view === view);
+  });
+  el.strengthView.hidden = view !== "strength";
+  el.trendingView.hidden = view !== "trending";
+  el.search.hidden = view !== "strength";
+  closeModal();
+}
+
 function setPeriod(period) {
   state.period = period;
   document.querySelectorAll("#periods .tab").forEach((tab) => {
@@ -319,6 +343,9 @@ function setPeriod(period) {
   refresh();
 }
 
+document.querySelectorAll("#views .view-tab").forEach((tab) => {
+  tab.addEventListener("click", () => setView(tab.dataset.view));
+});
 document.querySelectorAll("#periods .tab").forEach((tab) => {
   tab.addEventListener("click", () => setPeriod(tab.dataset.period));
 });

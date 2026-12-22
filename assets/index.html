@@ -17,11 +17,17 @@
     </div>
   </header>
 
+  <nav class="view-tabs" id="views" aria-label="Views">
+    <button class="view-tab active" type="button" data-view="strength">Hero strength</button>
+    <button class="view-tab" type="button" data-view="trending">Trending</button>
+  </nav>
+
   <nav class="toolbar">
+    <span class="toolbar-label">Period</span>
     <div class="tabs" id="periods">
-      <button class="tab active" data-period="day">Day</button>
-      <button class="tab" data-period="week">Week</button>
-      <button class="tab" data-period="month">Month</button>
+      <button class="tab active" type="button" data-period="day">Day</button>
+      <button class="tab" type="button" data-period="week">Week</button>
+      <button class="tab" type="button" data-period="month">Month</button>
     </div>
     <input id="search" class="search" type="search" placeholder="Search hero…" autocomplete="off">
   </nav>
@@ -29,16 +35,9 @@
   <div id="error" class="error" role="alert" aria-live="polite" hidden></div>
 
   <main>
-    <section id="view-leaderboard" class="view">
-      <h1 class="page-title">Hero leaderboard</h1>
+    <section id="view-strength" class="view">
+      <h1 class="page-title">Hero strength</h1>
       <div class="summary" id="summary"></div>
-      <section class="trending" aria-labelledby="trending-title">
-        <div class="trending-head">
-          <h2 id="trending-title">Trending <span id="trending-period">today</span></h2>
-          <span class="muted" id="trending-note"></span>
-        </div>
-        <div id="trending-cards" class="trending-cards"></div>
-      </section>
       <div class="table-wrap">
         <table class="leaderboard">
           <thead>
@@ -55,6 +54,12 @@
           <tbody id="hero-rows"></tbody>
         </table>
       </div>
+    </section>
+
+    <section id="view-trending" class="view" hidden>
+      <h1 class="page-title">Trending heroes <span class="title-period" id="trending-period">today</span></h1>
+      <div class="summary" id="trending-summary"></div>
+      <div id="trending-cards" class="trending-cards"></div>
     </section>
   </main>
 

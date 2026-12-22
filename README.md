@@ -306,9 +306,9 @@ period's frozen trending list. The list is updated at most once per period
 refreshes. `limit` defaults to 5 and is clamped to 50.
 
 The frontend is embedded in the binary (`assets/`), so no Node build step or
-static file deployment is required. The UI is a single leaderboard with search,
-day/week/month switching, a trending-risers row, and a hero detail modal. Hero
-objects include `localized_name`,
+static file deployment is required. The UI has two top-level tabs — **Hero
+strength** (the searchable leaderboard) and **Trending** — with day/week/month
+period sub-tabs, plus a hero detail modal. Hero objects include `localized_name`,
 `icon`, `icon_url`, `primary_attr`, `attack_type`, and `roles`, loaded from
 Steam's `IEconDOTA2_570/GetHeroes` endpoint. Hero metadata is refreshed even
 when the match collector is disabled, as long as Steam keys are configured.
