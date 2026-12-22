@@ -133,7 +133,7 @@ impl Store {
                 .map(|guard| guard.value())
                 .unwrap_or_default();
             state.cursor = Some(cursor);
-            table.insert((), &state)?;
+            table.insert((), state)?;
         }
         write.commit()?;
         Ok(())
@@ -228,7 +228,7 @@ impl Store {
                         .map(|guard| guard.value())
                         .unwrap_or_default();
                     total.add(*stats);
-                    table.insert(*hour, &total)?;
+                    table.insert(*hour, total)?;
                 }
             }
             {
@@ -240,7 +240,7 @@ impl Store {
                         .map(|guard| guard.value())
                         .unwrap_or_default()
                         .saturating_add(*games);
-                    table.insert(key, &total)?;
+                    table.insert(key, total)?;
                 }
             }
             {
@@ -254,7 +254,7 @@ impl Store {
         collector_state.cursor = Some(cursor);
         {
             let mut table = write.open_table(COLLECTOR_STATE_TABLE)?;
-            table.insert((), &collector_state)?;
+            table.insert((), collector_state)?;
         }
         write.commit()?;
         Ok(rated)
@@ -353,7 +353,7 @@ impl Store {
                     rating.hero_id,
                     model.computed_at,
                 );
-                table.insert(key, &record)?;
+                table.insert(key, record)?;
             }
         }
         write.commit()?;
@@ -602,7 +602,7 @@ fn upsert_matchup(
         }
         None => row.counts,
     };
-    table.insert(key, &counts)?;
+    table.insert(key, counts)?;
     Ok(())
 }
 
@@ -619,7 +619,7 @@ fn upsert_hero_stat(
         }
         None => row.counts,
     };
-    table.insert(key, &counts)?;
+    table.insert(key, counts)?;
     Ok(())
 }
 

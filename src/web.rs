@@ -588,7 +588,7 @@ async fn game_stats(
             total_games: stats.all_matches,
             ranked_ap_matches: stats.ranked_ap_matches,
             average_duration_secs: (stats.ranked_ap_matches > 0)
-                .then(|| stats.ranked_ap_duration_secs as f64 / stats.ranked_ap_matches as f64),
+                .then_some(stats.ranked_ap_duration_secs as f64 / stats.ranked_ap_matches as f64),
         });
     }
 
@@ -701,7 +701,7 @@ async fn game_stats(
         total_games,
         ranked_ap_matches,
         average_duration_secs: (ranked_ap_matches > 0)
-            .then(|| ranked_ap_duration as f64 / ranked_ap_matches as f64),
+            .then_some(ranked_ap_duration as f64 / ranked_ap_matches as f64),
         hours: hour_points,
         game_modes,
         mode_series,
@@ -760,7 +760,7 @@ async fn stats_hero(
                     0.0
                 },
                 wins,
-                win_rate: (picks > 0).then(|| wins as f64 / picks as f64),
+                win_rate: (picks > 0).then_some(wins as f64 / picks as f64),
             }
         })
         .collect();

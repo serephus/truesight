@@ -5,7 +5,6 @@ edition = "2024"
 description = "Dota 2 hero strength ratings from public ranked matches"
 license = "MIT"
 repository = "https://github.com/serephus/truesight"
-homepage = "https://github.com/serephus/truesight"
 readme = "README.md"
 rust-version = "1.89"
 
