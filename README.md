@@ -173,7 +173,7 @@ Everything is environment-driven (no CLI flags).
 | `TRUESIGHT_MIN_RATED_GAMES` | `1` | Minimum games published |
 | `TRUESIGHT_PATCH_START` | unset | Unix timestamp of current patch |
 | `TRUESIGHT_PATCH_NAME` | `current` | Patch label |
-| `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` | `180` | Delete rating history older than N days; 0 = keep |
+| `TRUESIGHT_SNAPSHOT_RETENTION_DAYS` | `90` | Delete rating history older than N days; 0 = keep |
 
 Invalid numeric or boolean values are rejected at startup instead of silently
 falling back to defaults.
@@ -257,8 +257,8 @@ The flake exports `nixosModules.default`:
               start = 1760000000;       # unix timestamp
             };
 
-            # Optional: keep rating history for 180 days (0 = forever).
-            snapshotRetentionDays = 180;
+            # Default: keep rating history for 90 days (0 = forever).
+            snapshotRetentionDays = 90;
 
             # Optional reverse proxy with TLS:
             # nginx.enable = true;

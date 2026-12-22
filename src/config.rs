@@ -156,7 +156,7 @@ impl Config {
                 value
             }
         };
-        let snapshot_retention_days = env_u32("TRUESIGHT_SNAPSHOT_RETENTION_DAYS", 180)?;
+        let snapshot_retention_days = env_u32("TRUESIGHT_SNAPSHOT_RETENTION_DAYS", 90)?;
 
         let lag_report_enabled = env_bool("TRUESIGHT_LAG_REPORT_ENABLED", false)?;
         let telegram = read_telegram()?;

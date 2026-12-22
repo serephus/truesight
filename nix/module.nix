@@ -179,7 +179,7 @@ in
 
     snapshotRetentionDays = lib.mkOption {
       type = lib.types.ints.unsigned;
-      default = 180;
+      default = 90;
       description = ''
         Delete rating history older than this many days. 0 keeps history forever.
       '';
