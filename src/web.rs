@@ -509,8 +509,6 @@ struct StatsWindow {
     interval_secs: u32,
     query_since_hour: u32,
     query_end_hour: u32,
-    since_bucket: u32,
-    end_bucket: u32,
 }
 
 fn parse_stats_period(value: Option<&str>) -> Result<RatingPeriod, ApiError> {
@@ -522,22 +520,26 @@ fn parse_stats_period(value: Option<&str>) -> Result<RatingPeriod, ApiError> {
 }
 
 fn stats_window(anchor: u32, period: RatingPeriod) -> Option<StatsWindow> {
-    if anchor == 0 {
-        return None;
-    }
-    let window_start = anchor.saturating_sub(period.seconds());
     let interval_secs = match period {
         RatingPeriod::Month => 86_400,
         _ => 3_600,
     };
+    // Only expose buckets whose full interval has elapsed by `anchor`.
+    // The bucket starting at `window_end` is still in progress, so the
+    // complete-bucket window ends at the last aligned boundary <= anchor.
+    let window_end = bucket_key(anchor, interval_secs);
+    if anchor == 0 || window_end == 0 {
+        return None;
+    }
+    let window_start = window_end.saturating_sub(period.seconds());
+    let query_since_hour = window_start / 3600 * 3600;
+    let query_end_hour = window_end.saturating_sub(3600);
     Some(StatsWindow {
         window_start,
-        window_end: anchor,
+        window_end,
         interval_secs,
-        query_since_hour: window_start / 3600 * 3600,
-        query_end_hour: anchor / 3600 * 3600,
-        since_bucket: window_start / interval_secs * interval_secs,
-        end_bucket: anchor / interval_secs * interval_secs,
+        query_since_hour,
+        query_end_hour,
     })
 }
 
@@ -552,17 +554,14 @@ fn bucket_key(timestamp: u32, interval_secs: u32) -> u32 {
     timestamp / interval_secs * interval_secs
 }
 
-fn bucket_starts(since_bucket: u32, end_bucket: u32, interval_secs: u32) -> Vec<u32> {
+fn bucket_starts(start: u32, end_exclusive: u32, interval_secs: u32) -> Vec<u32> {
     let mut starts = Vec::new();
-    if since_bucket > end_bucket || interval_secs == 0 {
+    if start >= end_exclusive || interval_secs == 0 {
         return starts;
     }
-    let mut start = since_bucket;
-    loop {
+    let mut start = start;
+    while start < end_exclusive {
         starts.push(start);
-        if start >= end_bucket {
-            break;
-        }
         start = start.saturating_add(interval_secs);
     }
     starts
@@ -590,7 +589,7 @@ async fn game_stats(
         }));
     };
 
-    let bucket_starts = bucket_starts(window.since_bucket, window.end_bucket, window.interval_secs);
+    let starts = bucket_starts(window.window_start, window.window_end, window.interval_secs);
     let mut summaries: HashMap<u32, HourlyGameStats> = HashMap::new();
     for (hour, stats) in state
         .store
@@ -612,8 +611,8 @@ async fn game_stats(
     let mut total_games = 0u64;
     let mut ranked_ap_matches = 0u64;
     let mut ranked_ap_duration = 0u64;
-    let mut bucket_points = Vec::with_capacity(bucket_starts.len());
-    for start in &bucket_starts {
+    let mut bucket_points = Vec::with_capacity(starts.len());
+    for start in &starts {
         let stats = summaries.get(start).copied().unwrap_or_default();
         total_games = total_games.saturating_add(stats.all_matches);
         ranked_ap_matches = ranked_ap_matches.saturating_add(stats.ranked_ap_matches);
@@ -764,7 +763,7 @@ async fn stats_hero(
         }));
     };
 
-    let bucket_starts = bucket_starts(window.since_bucket, window.end_bucket, window.interval_secs);
+    let starts = bucket_starts(window.window_start, window.window_end, window.interval_secs);
     let mut summaries: HashMap<u32, u64> = HashMap::new();
     for (hour, stats) in state
         .store
@@ -790,7 +789,7 @@ async fn stats_hero(
         entry.1 = entry.1.saturating_add(row_counts.wins);
     }
 
-    let points = bucket_starts
+    let points = starts
         .into_iter()
         .map(|start| {
             let (picks, wins) = counts.get(&start).copied().unwrap_or_default();
@@ -1170,19 +1169,29 @@ mod tests {
         assert!(parse_stats_period(Some("day")).is_ok());
         assert!(parse_stats_period(Some("month")).is_ok());
 
-        let anchor = 1_800_000_000;
+        let anchor = 1_800_001_800;
         let day = stats_window(anchor, RatingPeriod::Day).unwrap();
         assert_eq!(day.interval_secs, 3_600);
-        assert_eq!(
-            bucket_starts(day.since_bucket, day.end_bucket, day.interval_secs).len(),
-            25
+        assert_eq!(day.window_end, anchor / 3_600 * 3_600);
+        let day_starts = bucket_starts(day.window_start, day.window_end, day.interval_secs);
+        assert_eq!(day_starts.len(), 24);
+        assert!(
+            day_starts
+                .iter()
+                .all(|start| start + day.interval_secs <= day.window_end)
         );
 
         let month = stats_window(anchor, RatingPeriod::Month).unwrap();
         assert_eq!(month.interval_secs, 86_400);
-        let starts = bucket_starts(month.since_bucket, month.end_bucket, month.interval_secs);
-        assert!((30..=32).contains(&starts.len()));
-        assert!(starts.iter().all(|start| start % 86_400 == 0));
+        assert_eq!(month.window_end, anchor / 86_400 * 86_400);
+        let month_starts = bucket_starts(month.window_start, month.window_end, month.interval_secs);
+        assert_eq!(month_starts.len(), 30);
+        assert!(month_starts.iter().all(|start| start % 86_400 == 0));
+        assert!(
+            month_starts
+                .iter()
+                .all(|start| start + month.interval_secs <= month.window_end)
+        );
     }
 
     #[test]
