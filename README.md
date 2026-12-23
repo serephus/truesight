@@ -310,10 +310,12 @@ refreshes. `limit` defaults to 5 and is clamped to 50.
 
 `/api/stats` supports `period=day` and `period=month` (weekly is rejected).
 Day buckets are hourly; month buckets are grouped by UTC day, stamped at the
-start of each day. Total games played and game-mode ratios count all public
-matches and all `(lobby_type, game_mode)` combinations. Average game duration,
-hero pick rate (picks divided by total hero picks), and hero win rate only
-count Ranked All Pick matches.
+start of each day. Only complete buckets are returned: the in-progress current
+hour/day is excluded, and the response window ends at the last aligned bucket
+boundary. Total games played and game-mode ratios count all public matches and
+all `(lobby_type, game_mode)` combinations. Average game duration, hero pick
+rate (picks divided by total hero picks), and hero win rate only count Ranked
+All Pick matches.
 
 The frontend is embedded in the binary (`assets/`), so no Node build step or
 static file deployment is required. The UI has three top-level tabs — **Hero
