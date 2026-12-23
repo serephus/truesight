@@ -516,7 +516,7 @@ function closeModal() {
 function refresh() {
   loadHeroes().catch(showError);
   loadTrending().catch(showError);
-  loadStats().catch(showError);
+  if (state.period !== "week") loadStats().catch(showError);
 }
 
 function updatePeriodTabs() {
