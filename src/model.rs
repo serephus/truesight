@@ -468,15 +468,6 @@ pub struct SnapshotRecord {
     pub ratings: Vec<RatingRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TrendingRecord {
-    pub updated_at: u32,
-    pub patch: String,
-    pub window_start: u32,
-    pub window_end: u32,
-    pub heroes: Vec<RatingRecord>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HistoryRecord {
     pub rating: f64,

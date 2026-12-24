@@ -1,6 +1,6 @@
 use crate::model::{
     CollectorState, CollectorStats, HeroRow, HeroStatCounts, HistoryRecord, HourlyGameStats,
-    MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord, TrendingRecord,
+    MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord,
 };
 use redb::{TypeName, Value};
 
@@ -227,54 +227,6 @@ impl Value for HistoryRecord {
 
     fn type_name() -> TypeName {
         TypeName::new("truesight::HistoryRecord")
-    }
-}
-
-impl Value for TrendingRecord {
-    type SelfType<'a>
-        = TrendingRecord
-    where
-        Self: 'a;
-    type AsBytes<'a>
-        = Vec<u8>
-    where
-        Self: 'a;
-
-    fn fixed_width() -> Option<usize> {
-        None
-    }
-
-    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
-    where
-        Self: 'a,
-    {
-        let mut decoder = Decoder::new(data);
-        let record = TrendingRecord {
-            updated_at: decoder.u32(),
-            patch: decoder.string(),
-            window_start: decoder.u32(),
-            window_end: decoder.u32(),
-            heroes: decoder.ratings(),
-        };
-        decoder.finish();
-        record
-    }
-
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'b,
-    {
-        let mut encoder = Encoder::new();
-        encoder.u32(value.updated_at);
-        encoder.string(&value.patch);
-        encoder.u32(value.window_start);
-        encoder.u32(value.window_end);
-        encoder.ratings(&value.heroes);
-        encoder.finish()
-    }
-
-    fn type_name() -> TypeName {
-        TypeName::new("truesight::TrendingRecord")
     }
 }
 
@@ -664,18 +616,6 @@ mod tests {
         assert_eq!(
             SnapshotRecord::from_bytes(&SnapshotRecord::as_bytes(&snapshot)),
             snapshot
-        );
-
-        let trending = TrendingRecord {
-            updated_at: 2_000,
-            patch: "7.40".into(),
-            window_start: 1_000,
-            window_end: 2_000,
-            heroes: snapshot.ratings.clone(),
-        };
-        assert_eq!(
-            TrendingRecord::from_bytes(&TrendingRecord::as_bytes(&trending)),
-            trending
         );
 
         let stats = HourlyGameStats {
