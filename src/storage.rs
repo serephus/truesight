@@ -1,7 +1,6 @@
 use crate::model::{
     CollectorState, CollectorStats, HeadSample, HeroRow, HeroStatCounts, HeroStatRow, HistoryPoint,
     HistoryRecord, HourlyGameStats, Match, MatchupCounts, MatchupRow, SnapshotRecord,
-    TrendingRecord,
 };
 use crate::period::RatingPeriod;
 use anyhow::{Context, Result};
@@ -27,8 +26,6 @@ const RANKED_HERO_STATS_TABLE: TableDefinition<(u32, u16), HeroStatCounts> =
     TableDefinition::new("ranked_hero_stats_hourly");
 const SNAPSHOTS_TABLE: TableDefinition<RatingPeriod, SnapshotRecord> =
     TableDefinition::new("ratings");
-const TRENDING_TABLE: TableDefinition<RatingPeriod, TrendingRecord> =
-    TableDefinition::new("trending");
 const HISTORY_TABLE: TableDefinition<(RatingPeriod, &str, u16, u32), HistoryRecord> =
     TableDefinition::new("rating_history");
 
@@ -104,7 +101,6 @@ impl Store {
             write.open_table(GAME_MODES_TABLE)?;
             write.open_table(RANKED_HERO_STATS_TABLE)?;
             write.open_table(SNAPSHOTS_TABLE)?;
-            write.open_table(TRENDING_TABLE)?;
             write.open_table(HISTORY_TABLE)?;
         }
         write.commit()?;
@@ -301,15 +297,6 @@ impl Store {
         }
     }
 
-    pub fn load_trending(&self, period: RatingPeriod) -> Result<Option<TrendingRecord>> {
-        let read = self.db.begin_read()?;
-        let table = read.open_table(TRENDING_TABLE)?;
-        match table.get(period)? {
-            Some(guard) => Ok(Some(guard.value())),
-            None => Ok(None),
-        }
-    }
-
     pub fn snapshot_times(&self) -> Result<HashMap<String, u32>> {
         let read = self.db.begin_read()?;
         let table = read.open_table(SNAPSHOTS_TABLE)?;
@@ -322,21 +309,12 @@ impl Store {
         Ok(rankings)
     }
 
-    pub fn save_snapshot(
-        &self,
-        period: RatingPeriod,
-        snapshot: &SnapshotRecord,
-        trending: Option<&TrendingRecord>,
-    ) -> Result<()> {
+    pub fn save_snapshot(&self, period: RatingPeriod, snapshot: &SnapshotRecord) -> Result<()> {
         let model = &snapshot.model;
         let write = self.db.begin_write()?;
         {
             let mut table = write.open_table(SNAPSHOTS_TABLE)?;
             table.insert(period, snapshot)?;
-        }
-        if let Some(trending) = trending {
-            let mut table = write.open_table(TRENDING_TABLE)?;
-            table.insert(period, trending)?;
         }
         {
             let mut table = write.open_table(HISTORY_TABLE)?;
@@ -720,28 +698,11 @@ mod tests {
             model: model.clone(),
             ratings: vec![rating.clone()],
         };
-        store
-            .save_snapshot(RatingPeriod::Day, &snapshot, None)
-            .unwrap();
+        store.save_snapshot(RatingPeriod::Day, &snapshot).unwrap();
         let loaded = store.load_snapshot(RatingPeriod::Day).unwrap().unwrap();
         assert_eq!(loaded.model.computed_at, 2_000);
         assert_eq!(loaded.ratings[0].hero_id, 7);
         assert_eq!(store.snapshot_times().unwrap().get("day"), Some(&2_000));
-
-        let trending = TrendingRecord {
-            updated_at: 2_000,
-            patch: "7.40".into(),
-            window_start: 1_000,
-            window_end: 2_000,
-            heroes: vec![rating.clone()],
-        };
-        store
-            .save_snapshot(RatingPeriod::Day, &snapshot, Some(&trending))
-            .unwrap();
-        assert_eq!(
-            store.load_trending(RatingPeriod::Day).unwrap(),
-            Some(trending)
-        );
 
         store
             .save_snapshot(
@@ -758,7 +719,6 @@ mod tests {
                         ..rating
                     }],
                 },
-                None,
             )
             .unwrap();
         let history = store

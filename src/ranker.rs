@@ -1,5 +1,5 @@
 use crate::config::RankerConfig;
-use crate::model::{ModelRecord, RatingRecord, SnapshotRecord, TrendingRecord};
+use crate::model::{ModelRecord, RatingRecord, SnapshotRecord};
 use crate::period::RatingPeriod;
 use crate::rating::{self, FitOptions, HeroCounts, PairCounts};
 use crate::storage::Store;
@@ -10,7 +10,6 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 const LN_2: f64 = std::f64::consts::LN_2;
-const MAX_TRENDING_HEROES: usize = 50;
 
 pub async fn run(
     store: Store,
@@ -222,33 +221,8 @@ fn rank_period(store: &Store, cfg: &RankerConfig, period: RatingPeriod, anchor: 
         model,
         ratings: rows,
     };
-    let previous_trending = store.load_trending(period)?;
-    let trending = trending_due(
-        previous_trending.as_ref(),
-        &snapshot.model.patch,
-        computed_at,
-        period,
-    )
-    .then(|| TrendingRecord {
-        updated_at: computed_at,
-        patch: snapshot.model.patch.clone(),
-        window_start,
-        window_end,
-        heroes: select_trending(&snapshot.ratings, MAX_TRENDING_HEROES),
-    });
-    let trending_updated = trending.is_some();
-    let trending_count = trending.as_ref().map_or(0, |t| t.heroes.len());
     let hero_count = snapshot.ratings.len();
-    store.save_snapshot(period, &snapshot, trending.as_ref())?;
-
-    if trending_updated {
-        info!(
-            period = period.as_str(),
-            computed_at,
-            heroes = trending_count,
-            "updated trending heroes"
-        );
-    }
+    store.save_snapshot(period, &snapshot)?;
 
     if !fit.converged {
         warn!(
@@ -270,42 +244,6 @@ fn rank_period(store: &Store, cfg: &RankerConfig, period: RatingPeriod, anchor: 
         "computed hero ratings"
     );
     Ok(())
-}
-
-/// A period's trending list is refreshed at most once per period. A patch
-/// change invalidates it immediately so the new patch does not inherit the
-/// previous patch's trending heroes.
-fn trending_due(
-    previous: Option<&TrendingRecord>,
-    patch: &str,
-    computed_at: u32,
-    period: RatingPeriod,
-) -> bool {
-    match previous {
-        None => true,
-        Some(previous) => {
-            previous.patch != patch
-                || computed_at >= previous.updated_at.saturating_add(period.seconds())
-        }
-    }
-}
-
-/// Picks the heroes with the largest positive rating change versus their
-/// previous snapshot. Ties fall back to the higher current rating so the order
-/// is deterministic.
-fn select_trending(rows: &[RatingRecord], limit: usize) -> Vec<RatingRecord> {
-    let mut rows: Vec<RatingRecord> = rows
-        .iter()
-        .filter(|row| row.delta > 0.0 && row.delta.is_finite())
-        .cloned()
-        .collect();
-    rows.sort_by(|a, b| {
-        b.delta
-            .total_cmp(&a.delta)
-            .then_with(|| b.rating.total_cmp(&a.rating))
-    });
-    rows.truncate(limit);
-    rows
 }
 
 fn window_bounds(
@@ -443,76 +381,5 @@ mod tests {
             Some(1_999)
         ));
         assert!(!snapshot_is_current(&previous, "7.40", 1_000, 2_000, None));
-    }
-
-    fn rating_row(hero_id: u16, rating: f64, delta: f64) -> RatingRecord {
-        RatingRecord {
-            hero_id,
-            rating,
-            rating_se: 10.0,
-            games: 100,
-            wins: 55,
-            win_rate: 0.55,
-            prev_rating: rating - delta,
-            delta,
-            rank: 1,
-        }
-    }
-
-    #[test]
-    fn trending_updates_once_per_period() {
-        let previous = TrendingRecord {
-            updated_at: 10_000,
-            patch: "7.40".into(),
-            window_start: 1_000,
-            window_end: 10_000,
-            heroes: Vec::new(),
-        };
-        assert!(trending_due(None, "7.40", 10_000, RatingPeriod::Day));
-        assert!(trending_due(
-            Some(&previous),
-            "7.41",
-            10_001,
-            RatingPeriod::Day
-        ));
-        assert!(!trending_due(
-            Some(&previous),
-            "7.40",
-            10_000 + 86_399,
-            RatingPeriod::Day
-        ));
-        assert!(trending_due(
-            Some(&previous),
-            "7.40",
-            10_000 + 86_400,
-            RatingPeriod::Day
-        ));
-        assert!(!trending_due(
-            Some(&previous),
-            "7.40",
-            10_000 + 604_799,
-            RatingPeriod::Week
-        ));
-        assert!(trending_due(
-            Some(&previous),
-            "7.40",
-            10_000 + 604_800,
-            RatingPeriod::Week
-        ));
-    }
-
-    #[test]
-    fn trending_selects_largest_positive_deltas() {
-        let rows = vec![
-            rating_row(1, 1_500.0, 10.0),
-            rating_row(2, 1_510.0, 30.0),
-            rating_row(3, 1_520.0, -5.0),
-            rating_row(4, 1_530.0, 30.0),
-            rating_row(5, 1_540.0, 0.0),
-        ];
-        let selected = select_trending(&rows, 2);
-        let ids: Vec<u16> = selected.iter().map(|row| row.hero_id).collect();
-        assert_eq!(ids, vec![4, 2]);
-        assert!(select_trending(&rows, 0).is_empty());
     }
 }

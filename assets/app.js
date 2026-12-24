@@ -15,20 +15,19 @@ const el = {
   error: $("error"),
   summary: $("summary"),
   strengthView: $("view-strength"),
-  trendingView: $("view-trending"),
-  trendingPeriod: $("trending-period"),
-  trendingSummary: $("trending-summary"),
-  trendingCards: $("trending-cards"),
   statsView: $("view-stats"),
   statsSummary: $("stats-summary"),
   chartTotalGames: $("chart-total-games"),
+  durationCard: $("stats-duration-card"),
+  modesCard: $("stats-modes-card"),
+  heroesCard: $("stats-heroes-card"),
   chartAvgDuration: $("chart-avg-duration"),
   chartGameModes: $("chart-game-modes"),
   gameModeLegend: $("game-mode-legend"),
   gameModeBreakdown: $("game-mode-breakdown"),
   statHero: $("stat-hero"),
-  chartHeroPick: $("chart-hero-pick"),
-  chartHeroWin: $("chart-hero-win"),
+  chartHeroRates: $("chart-hero-rates"),
+  heroRateLegend: $("hero-rate-legend"),
   heroRows: $("hero-rows"),
   search: $("search"),
   modal: $("modal"),
@@ -159,11 +158,6 @@ async function loadHeroes() {
   }
 }
 
-async function loadTrending() {
-  const data = await api(`/api/trending?period=${state.period}&limit=5`);
-  renderTrending(data);
-}
-
 function lineChart(hours, series, options = {}) {
   const width = 760;
   const height = 220;
@@ -223,12 +217,13 @@ function renderStats(data) {
     : "";
   const avg = data.average_duration_secs == null ? "—" : formatDuration(data.average_duration_secs);
   const interval = data.interval || "hour";
+  const isMonth = data.period === "month";
   el.statsSummary.innerHTML = [
     windowRange,
     `<span><b>${interval === "day" ? "Daily" : "Hourly"}</b> buckets</span>`,
     `<span>Total games <b>${num(data.total_games)}</b></span>`,
-    `<span>Ranked All Pick <b>${num(data.ranked_ap_matches)}</b></span>`,
-    `<span>Average duration <b>${avg}</b></span>`,
+    isMonth ? `<span>Ranked All Pick <b>${num(data.ranked_ap_matches)}</b></span>` : "",
+    isMonth ? `<span>Average duration <b>${avg}</b></span>` : "",
   ].filter(Boolean).join("");
 
   const hours = (data.buckets || []).map((point) => point.start);
@@ -237,6 +232,12 @@ function renderStats(data) {
     values: points.map((point) => point.total_games),
     color: SERIES_COLORS[0],
   }], { zeroBaseline: true, format: (v) => num(v), interval, label: "total games" });
+
+  el.durationCard.hidden = !isMonth;
+  el.modesCard.hidden = !isMonth;
+  el.heroesCard.hidden = !isMonth;
+  if (!isMonth) return;
+
   el.chartAvgDuration.innerHTML = lineChart(hours, [{
     values: points.map((point) => point.average_duration_secs == null ? null : point.average_duration_secs / 60),
     color: SERIES_COLORS[1],
@@ -272,8 +273,8 @@ function renderStats(data) {
   el.statHero.innerHTML = heroes.map((hero) => `
     <option value="${hero.hero_id}">${esc(hero.localized_name)} · ${(hero.pick_rate * 100).toFixed(1)}% pick · ${(hero.win_rate * 100).toFixed(1)}% WR</option>`).join("");
   if (selected == null) {
-    el.chartHeroPick.innerHTML = `<p class="muted chart-empty">No hero picks for this period yet.</p>`;
-    el.chartHeroWin.innerHTML = `<p class="muted chart-empty">No hero picks for this period yet.</p>`;
+    el.chartHeroRates.innerHTML = `<p class="muted chart-empty">No hero picks for this period yet.</p>`;
+    el.heroRateLegend.innerHTML = "";
     return;
   }
   state.statsHeroId = selected;
@@ -293,57 +294,18 @@ async function loadHeroStats(heroId) {
   const interval = data.interval || "hour";
   const hours = (data.buckets || []).map((point) => point.start);
   const points = data.buckets || [];
-  el.chartHeroPick.innerHTML = lineChart(hours, [{
-    values: points.map((point) => point.pick_rate * 100),
-    color: SERIES_COLORS[0],
-  }], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, interval, label: "hero pick rate" });
-  el.chartHeroWin.innerHTML = lineChart(hours, [{
-    values: points.map((point) => point.win_rate == null ? null : point.win_rate * 100),
-    color: SERIES_COLORS[3],
-  }], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, interval, label: "hero win rate" });
-}
-
-function periodLabel() {
-  if (state.period === "week") return "this week";
-  if (state.period === "month") return "this month";
-  return "today";
-}
-
-function renderTrending(data) {
-  el.trendingPeriod.textContent = periodLabel();
-  const windowEnd = data.window_end || data.computed_at;
-  const windowRange = data.window_start && windowEnd
-    ? `<span>Window <b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b></span>`
-    : "";
-  const patch = data.patch ? `<span>Patch <b>${esc(data.patch)}</b></span>` : "";
-  const refresh = state.period === "week"
-    ? "once per week"
-    : state.period === "month" ? "once per month" : "once per day";
-  el.trendingSummary.innerHTML = [
-    `<span>Updated <b>${formatTime(data.computed_at)}</b></span>`,
-    windowRange,
-    patch,
-    `<span>Refreshes <b>${refresh}</b></span>`,
-  ].filter(Boolean).join("");
-  const heroes = data.heroes || [];
-  if (!heroes.length) {
-    el.trendingCards.innerHTML = `<p class="muted trending-empty">No rising heroes for this period yet.</p>`;
-    return;
-  }
-  el.trendingCards.innerHTML = heroes.map((hero) => {
-    const winRate = Math.max(0, Math.min(1, Number(hero.win_rate || 0)));
-    return `<button class="trend-card" type="button" data-hero="${hero.hero_id}">
-      ${heroIcon(hero.icon, "", hero.icon_url)}
-      <span class="trend-body">
-        <span class="trend-name">${esc(hero.localized_name || `#${hero.hero_id}`)}</span>
-        <span class="trend-sub">${num(hero.rating)} rating · ${(winRate * 100).toFixed(1)}% WR</span>
-      </span>
-      <span class="trend-delta delta-up">+${num(hero.delta)}</span>
-    </button>`;
-  }).join("");
-  el.trendingCards.querySelectorAll("button[data-hero]").forEach((card) => {
-    card.addEventListener("click", () => openHero(Number(card.dataset.hero)));
-  });
+  const pickColor = SERIES_COLORS[0];
+  const winColor = SERIES_COLORS[3];
+  el.chartHeroRates.innerHTML = lineChart(hours, [
+    { values: points.map((point) => point.pick_rate * 100), color: pickColor },
+    {
+      values: points.map((point) => point.win_rate == null ? null : point.win_rate * 100),
+      color: winColor,
+    },
+  ], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, interval, label: "hero pick and win rate" });
+  el.heroRateLegend.innerHTML = `
+    <span class="legend-item"><i style="background:${pickColor}"></i>Pick rate <b>of all hero picks</b></span>
+    <span class="legend-item"><i style="background:${winColor}"></i>Win rate</span>`;
 }
 
 function renderMeta(data) {
@@ -515,7 +477,6 @@ function closeModal() {
 
 function refresh() {
   loadHeroes().catch(showError);
-  loadTrending().catch(showError);
   if (state.period !== "week") loadStats().catch(showError);
 }
 
@@ -532,7 +493,6 @@ function setView(view) {
     tab.classList.toggle("active", tab.dataset.view === view);
   });
   el.strengthView.hidden = view !== "strength";
-  el.trendingView.hidden = view !== "trending";
   el.statsView.hidden = view !== "stats";
   el.search.hidden = view !== "strength";
   updatePeriodTabs();

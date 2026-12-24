@@ -114,9 +114,6 @@ P(hero_a beats hero_b) = sigmoid(r_a - r_b + gamma * radiant_side)
 - Time decay is applied per hourly aggregate using the anchored window.
 - Each snapshot stores the previous rating and the delta, so the UI can show
   rising/falling heroes.
-- Each period's trending list is frozen after it is computed and refreshed at
-  most once per period (daily for `day`, weekly for `week`, monthly for
-  `month`). A patch change refreshes it immediately.
 - A period is skipped when the anchored window, patch, and latest ingestion time
   are unchanged, so repeated ticks do not create flat duplicate snapshots.
 - If `TRUESIGHT_PATCH_START` is set, every window is clipped to that timestamp,
@@ -296,17 +293,11 @@ systemd hardening.
 |---|---|
 | `GET /api/health` | Uptime, checkpoint, stored match count, snapshot times |
 | `GET /api/heroes?period=day\|week\|month` | Latest hero leaderboard |
-| `GET /api/trending?period=day\|week\|month&limit=5` | Top rating risers for the frozen period trending list |
 | `GET /api/stats?period=day\|month` | Hourly (day) or daily (month) aggregate game statistics, mode ratios, and hero pick/win rates |
 | `GET /api/stats/heroes/{hero_id}?period=…` | Hourly (day) or daily (month) pick/win-rate series for one hero |
 | `GET /api/heroes/{hero_id}?period=…&min_games=20` | Hero detail, history, counters |
 
 Hero responses include the anchored `window_start` and `window_end` timestamps.
-
-`/api/trending` returns the heroes with the largest positive `delta` in the
-period's frozen trending list. The list is updated at most once per period
-(daily/weekly/monthly) or when the patch changes, so it stays stable between
-refreshes. `limit` defaults to 5 and is clamped to 50.
 
 `/api/stats` supports `period=day` and `period=month` (weekly is rejected).
 Day buckets are hourly; month buckets are grouped by UTC day, stamped at the
@@ -318,9 +309,9 @@ rate (picks divided by total hero picks), and hero win rate only count Ranked
 All Pick matches.
 
 The frontend is embedded in the binary (`assets/`), so no Node build step or
-static file deployment is required. The UI has three top-level tabs — **Hero
-strength** (the searchable leaderboard), **Trending**, and **Game stats** — with
-day/week/month period sub-tabs (day/month only on Game stats), plus a hero
+static file deployment is required. The UI has two top-level tabs — **Hero
+strength** (the searchable leaderboard) and **Game stats** — with day/week/month
+period sub-tabs (day/month only on Game stats), plus a hero
 detail modal. Hero objects include `localized_name`,
 `icon`, `icon_url`, `primary_attr`, `attack_type`, and `roles`, loaded from
 Steam's `IEconDOTA2_570/GetHeroes` endpoint. Hero metadata is refreshed even
@@ -343,7 +334,6 @@ with stored metadata on read. A Steam refresh always takes precedence.
 | `game_modes_hourly` | `(hour, lobby_type, game_mode)` | `u64` | Match count per lobby/game-mode combination per hour |
 | `ranked_hero_stats_hourly` | `(hour, hero_id)` | `HeroStatCounts` | Ranked All Pick hero picks/wins per hour |
 | `ratings` | `RatingPeriod` | `SnapshotRecord` | Latest rating model + hero leaderboard |
-| `trending` | `RatingPeriod` | `TrendingRecord` | Frozen trending-riser list per period |
 | `rating_history` | `(RatingPeriod, patch, hero_id, computed_at)` | `HistoryRecord` | Rating history per hero |
 
 Structured values implement redb's `Value` trait with a compact little-endian
