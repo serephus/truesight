@@ -158,10 +158,19 @@ async function loadHeroes() {
   }
 }
 
+function seriesScale(values, avg) {
+  const finite = values.filter((value) => Number.isFinite(value));
+  if (!finite.length) return { min: 0, max: 1 };
+  const max = Math.max(...finite);
+  const upper = Math.max(max, avg * 2);
+  return { min: 0, max: upper > 0 ? upper : 1 };
+}
+
 function lineChart(hours, series, options = {}) {
   const width = 760;
+  const perSeries = Boolean(options.perSeriesScale && series.length === 2);
   const height = 220;
-  const pad = { left: 54, right: 16, top: 14, bottom: 28 };
+  const pad = { left: 54, right: perSeries ? 54 : 16, top: 14, bottom: 28 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
   const values = series.flatMap((s) => s.values.filter((v) => Number.isFinite(v)));
@@ -172,21 +181,31 @@ function lineChart(hours, series, options = {}) {
   let max = Math.max(...values);
   if (options.zeroBaseline) min = Math.min(0, min);
   if (max - min < 1e-9) { max += 1; min -= 1; }
+  const scales = perSeries ? series.map((s) => seriesScale(s.values, s.avg)) : null;
+  const fallbackScale = { min, max };
   const x = (index) => pad.left + (hours.length === 1 ? plotW / 2 : (index / (hours.length - 1)) * plotW);
-  const y = (value) => pad.top + (1 - (value - min) / (max - min)) * plotH;
+  const y = (value, scale) => pad.top + (1 - (value - scale.min) / (scale.max - scale.min)) * plotH;
   const fmt = options.format || ((v) => num(v, 1));
   const grid = [0, 0.5, 1].map((f) => {
-    const value = min + (max - min) * (1 - f);
     const yy = pad.top + plotH * f;
+    const leftScale = scales ? scales[0] : fallbackScale;
+    const leftValue = leftScale.min + (leftScale.max - leftScale.min) * (1 - f);
+    const leftLabel = `<text x="${pad.left - 8}" y="${yy + 4}" text-anchor="end" class="chart-label"${perSeries ? ` style="fill:${series[0].color}"` : ""}>${esc(fmt(leftValue))}</text>`;
+    const rightLabel = perSeries ? (() => {
+      const rightScale = scales[1];
+      const rightValue = rightScale.min + (rightScale.max - rightScale.min) * (1 - f);
+      return `<text x="${width - pad.right + 8}" y="${yy + 4}" text-anchor="start" class="chart-label" style="fill:${series[1].color}">${esc(fmt(rightValue))}</text>`;
+    })() : "";
     return `<line x1="${pad.left}" y1="${yy}" x2="${width - pad.right}" y2="${yy}" class="chart-grid"/>
-      <text x="${pad.left - 8}" y="${yy + 4}" text-anchor="end" class="chart-label">${esc(fmt(value))}</text>`;
+      ${leftLabel}${rightLabel}`;
   }).join("");
-  const paths = series.map((s) => {
+  const paths = series.map((s, seriesIndex) => {
+    const scale = scales ? scales[seriesIndex] : fallbackScale;
     const segments = [];
     let current = [];
     s.values.forEach((value, index) => {
       if (Number.isFinite(value)) {
-        current.push(`${x(index).toFixed(1)},${y(value).toFixed(1)}`);
+        current.push(`${x(index).toFixed(1)},${y(value, scale).toFixed(1)}`);
       } else if (current.length) {
         segments.push(current);
         current = [];
@@ -297,12 +316,22 @@ async function loadHeroStats(heroId) {
   const pickColor = SERIES_COLORS[0];
   const winColor = SERIES_COLORS[3];
   el.chartHeroRates.innerHTML = lineChart(hours, [
-    { values: points.map((point) => point.pick_rate * 100), color: pickColor },
+    {
+      values: points.map((point) => point.pick_rate * 100),
+      avg: 100 / 128,
+      color: pickColor,
+    },
     {
       values: points.map((point) => point.win_rate == null ? null : point.win_rate * 100),
+      avg: 50,
       color: winColor,
     },
-  ], { zeroBaseline: true, format: (v) => `${v.toFixed(1)}%`, interval, label: "hero pick and win rate" });
+  ], {
+    perSeriesScale: true,
+    format: (v) => `${v.toFixed(1)}%`,
+    interval,
+    label: "hero pick and win rate",
+  });
   el.heroRateLegend.innerHTML = `
     <span class="legend-item"><i style="background:${pickColor}"></i>Pick rate <b>of all hero picks</b></span>
     <span class="legend-item"><i style="background:${winColor}"></i>Win rate</span>`;
