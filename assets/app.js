@@ -158,11 +158,10 @@ async function loadHeroes() {
   }
 }
 
-function seriesScale(values) {
+function seriesScale(values, avg) {
   const finite = values.filter((value) => Number.isFinite(value));
   if (!finite.length) return { min: 0, max: 1 };
   const max = Math.max(...finite);
-  const avg = finite.reduce((sum, value) => sum + value, 0) / finite.length;
   const upper = Math.max(max, avg * 2);
   return { min: 0, max: upper > 0 ? upper : 1 };
 }
@@ -182,7 +181,7 @@ function lineChart(hours, series, options = {}) {
   let max = Math.max(...values);
   if (options.zeroBaseline) min = Math.min(0, min);
   if (max - min < 1e-9) { max += 1; min -= 1; }
-  const scales = perSeries ? series.map((s) => seriesScale(s.values)) : null;
+  const scales = perSeries ? series.map((s) => seriesScale(s.values, s.avg)) : null;
   const fallbackScale = { min, max };
   const x = (index) => pad.left + (hours.length === 1 ? plotW / 2 : (index / (hours.length - 1)) * plotW);
   const y = (value, scale) => pad.top + (1 - (value - scale.min) / (scale.max - scale.min)) * plotH;
@@ -317,9 +316,14 @@ async function loadHeroStats(heroId) {
   const pickColor = SERIES_COLORS[0];
   const winColor = SERIES_COLORS[3];
   el.chartHeroRates.innerHTML = lineChart(hours, [
-    { values: points.map((point) => point.pick_rate * 100), color: pickColor },
+    {
+      values: points.map((point) => point.pick_rate * 100),
+      avg: 100 / 128,
+      color: pickColor,
+    },
     {
       values: points.map((point) => point.win_rate == null ? null : point.win_rate * 100),
+      avg: 50,
       color: winColor,
     },
   ], {
