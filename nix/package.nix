@@ -41,7 +41,14 @@ cargoNix.rootCrate.build.overrideAttrs (previous: {
   meta = (previous.meta or { }) // {
     description = "Dota 2 hero strength ratings from public ranked matches";
     homepage = "https://github.com/serephus/truesight";
-    license = lib.licenses.mit;
+    license = {
+      shortName = "GLWTPL";
+      spdxId = "GLWTPL";
+      fullName = "GLWT (Good Luck With That) Public License";
+      url = "https://github.com/serephus/truesight/blob/main/LICENSE";
+      free = true;
+      redistributable = true;
+    };
     mainProgram = "truesight";
     platforms = lib.platforms.linux;
   };
