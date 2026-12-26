@@ -526,61 +526,12 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; c
 }
 .graph-svg { display: block; width: 100%; height: 100%; }
 body[data-view="graph"] main { padding-top: 12px; padding-bottom: 14px; }
-body[data-view="graph"] #view-graph .page-title { display: none; }
-body[data-view="graph"] #view-graph .summary {
-  margin-bottom: 10px;
-  padding: 6px 12px;
-  font-size: 12px;
-}
+body[data-view="graph"] #view-graph .page-title,
+body[data-view="graph"] #view-graph .summary { display: none; }
 body[data-view="graph"] #view-graph .graph-card { padding: 12px; }
 body[data-view="graph"] #view-graph .graph-controls { margin-bottom: 8px; }
 body[data-view="graph"] #view-graph .graph-canvas {
-  height: clamp(320px, calc(100dvh - 255px), 840px);
-}
-@media (min-width: 900px) {
-  body[data-view="graph"] {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
-    overflow: hidden;
-  }
-  body[data-view="graph"] .topbar,
-  body[data-view="graph"] .toolbar { flex: 0 0 auto; }
-  body[data-view="graph"] main {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
-    padding: 10px clamp(16px, 4vw, 44px) 10px;
-  }
-  body[data-view="graph"] #view-graph {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-  body[data-view="graph"] #view-graph .summary { display: none; }
-  body[data-view="graph"] #view-graph .graph-card {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: hidden;
-    padding: 10px;
-  }
-  body[data-view="graph"] #view-graph .graph-controls { flex: 0 0 auto; }
-  body[data-view="graph"] #view-graph .graph-focus { flex: 0 0 auto; }
-  body[data-view="graph"] #view-graph .graph-canvas-wrap {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-  body[data-view="graph"] #view-graph .graph-canvas { height: 100%; }
-  body[data-view="graph"] #view-graph .graph-relationships {
-    flex: 0 0 auto;
-    max-height: 22vh;
-    overflow: auto;
-    margin-top: 10px;
-  }
+  height: clamp(360px, calc(100dvh - 235px), 840px);
 }
 .graph-edge { transition: opacity .12s ease, stroke-opacity .12s ease; pointer-events: none; }
 .graph-edge.edge-dim { opacity: .06 !important; stroke-opacity: .06 !important; }
