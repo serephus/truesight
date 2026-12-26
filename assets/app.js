@@ -1508,7 +1508,7 @@ function renderGraph() {
         <path d="M0,0 L10,5 L0,10 z" fill="${color}"/>
       </marker>`).join("");
 
-  el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="${esc(t("graph.graphAria"))}">
+  el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(t("graph.graphAria"))}">
     <defs>
       ${arrowMarkers}
       ${defs.join("")}
@@ -1599,10 +1599,14 @@ function attachGraphEvents(visibleEdges, nodeById) {
   const connectionAtPointer = (event) => {
     const svg = el.graphCanvas.querySelector("svg");
     if (!svg || !edgeHitGeometry.length) return null;
-    const rect = svg.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    const px = ((event.clientX - rect.left) / rect.width) * GRAPH_WIDTH;
-    const py = ((event.clientY - rect.top) / rect.height) * GRAPH_HEIGHT;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const local = point.matrixTransform(ctm.inverse());
+    const px = local.x;
+    const py = local.y;
     let best = null;
     for (const hit of edgeHitGeometry) {
       const dx = hit.x2 - hit.x1;
