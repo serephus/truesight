@@ -115,6 +115,8 @@ The UI is embedded in the binary and has three tabs:
   pick/win rates. In-progress buckets are excluded so charts only show complete
   hours or days.
 
+A standalone synergy palette comparison demo is available at `/palette-demo`.
+
 JSON endpoints:
 
 | Endpoint | Purpose |

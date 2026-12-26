@@ -36,6 +36,9 @@ use tracing::{Level, error, info, warn};
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const APP_JS: &str = include_str!("../assets/app.js");
 const STYLE_CSS: &str = include_str!("../assets/style.css");
+const PALETTE_DEMO_HTML: &str = include_str!("../assets/palette-demo.html");
+const PALETTE_DEMO_JS: &str = include_str!("../assets/palette-demo.js");
+const PALETTE_DEMO_CSS: &str = include_str!("../assets/palette-demo.css");
 const PAIR_CACHE_TTL: Duration = Duration::from_secs(60);
 const HERO_META_CACHE_TTL: Duration = Duration::from_secs(300);
 const EDGE_PRIOR_GAMES: f64 = 20.0;
@@ -113,6 +116,9 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/static/app.js", get(app_js))
         .route("/static/style.css", get(style_css))
+        .route("/palette-demo", get(palette_demo))
+        .route("/palette-demo.js", get(palette_demo_js))
+        .route("/palette-demo.css", get(palette_demo_css))
         .route("/api/health", get(health))
         .route("/api/heroes", get(heroes))
         .route("/api/graph", get(graph))
@@ -222,6 +228,36 @@ async fn style_css() -> impl IntoResponse {
             (header::CACHE_CONTROL, "no-cache"),
         ],
         STYLE_CSS,
+    )
+}
+
+async fn palette_demo() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-cache")],
+        Html(PALETTE_DEMO_HTML),
+    )
+}
+
+async fn palette_demo_js() -> impl IntoResponse {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        PALETTE_DEMO_JS,
+    )
+}
+
+async fn palette_demo_css() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        PALETTE_DEMO_CSS,
     )
 }
 

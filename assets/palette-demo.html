@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Truesight — Synergy palette candidates</title>
+  <link rel="stylesheet" href="palette-demo.css">
+</head>
+<body>
+  <header class="demo-header">
+    <div>
+      <p class="eyebrow">Truesight · hero relationships</p>
+      <h1>Synergy palette candidates</h1>
+      <p class="lede">Compare diverging color pairs for good and bad synergy edges on the dark graph background. Focused matchup edges stay green for advantage and red for disadvantage.</p>
+    </div>
+    <div class="fixed-legend" aria-label="Fixed focused matchup colors">
+      <span class="fixed-legend-title">Focused matchup (fixed)</span>
+      <span class="chip"><i class="swatch swatch-adv"></i>Advantage</span>
+      <span class="chip"><i class="swatch swatch-dis"></i>Disadvantage</span>
+    </div>
+  </header>
+
+  <main class="demo-layout">
+    <aside class="palette-panel" aria-label="Palette candidates">
+      <h2>Candidate</h2>
+      <div id="palette-options" class="palette-options" role="radiogroup" aria-label="Synergy palette"></div>
+      <article id="palette-info" class="palette-info"></article>
+    </aside>
+
+    <section class="stage">
+      <div class="stage-card">
+        <header class="stage-head">
+          <div>
+            <h2>Focused synergy edges</h2>
+            <p>Crystal Maiden and her strongest good/bad same-team connections.</p>
+          </div>
+          <div class="legend-inline">
+            <span class="chip"><i id="legend-good-swatch" class="swatch"></i>Good synergy</span>
+            <span class="chip"><i id="legend-bad-swatch" class="swatch"></i>Bad synergy</span>
+          </div>
+        </header>
+        <div id="demo-graph" class="demo-graph"></div>
+        <footer class="stage-foot">
+          <span>Line width = relationship strength · stronger edges are thicker and more opaque</span>
+          <span id="selected-palette-label"></span>
+        </footer>
+      </div>
+
+      <div class="lower-grid">
+        <article class="context-card">
+          <h2>Focused matchup contrast</h2>
+          <p>Matchup edges are independent of the synergy palette: green when the focused hero has the advantage, red when disadvantaged.</p>
+          <div id="matchup-sample" class="matchup-sample"></div>
+        </article>
+        <article class="context-card">
+          <h2>All candidates</h2>
+          <p>Good / bad synergy swatches side by side.</p>
+          <div id="palette-strip" class="palette-strip"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script src="palette-demo.js" defer></script>
+</body>
+</html>
