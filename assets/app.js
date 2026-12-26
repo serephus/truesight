@@ -24,8 +24,9 @@ const TRANSLATIONS = {
     "app.graphLegendArc": "Arc: pick rate",
     "app.graphLegendGood": "Good synergy",
     "app.graphLegendBad": "Bad synergy",
-    "app.graphLegendMatchup": "Matchup (arrow favors source)",
-    "app.graphLegendFocusedMatchup": "Focused matchup: green advantage · red disadvantage",
+    "app.graphLegendNeutral": "Neutral",
+    "app.graphLegendGoodMatchup": "Good matchup",
+    "app.graphLegendBadMatchup": "Bad matchup",
     "app.graphLegendWidth": "Thicker: stronger relationship",
     "app.loadingGraph": "Loading relationship graph…",
     "app.colRank": "#",
@@ -199,8 +200,9 @@ const TRANSLATIONS = {
     "app.graphLegendArc": "弧线：选取率",
     "app.graphLegendGood": "配合良好",
     "app.graphLegendBad": "配合不佳",
-    "app.graphLegendMatchup": "对位（箭头指向优势方）",
-    "app.graphLegendFocusedMatchup": "聚焦对位：绿色优势 · 红色劣势",
+    "app.graphLegendNeutral": "中性",
+    "app.graphLegendGoodMatchup": "优势对位",
+    "app.graphLegendBadMatchup": "劣势对位",
     "app.graphLegendWidth": "越粗：关系越强",
     "app.loadingGraph": "正在加载关系图…",
     "app.colRank": "#",
@@ -587,7 +589,7 @@ function heroDisplayName(hero) {
   return hero.localized_name || `#${hero.hero_id ?? ""}`;
 }
 
-const SERIES_COLORS = ["#5eead4", "#fbbf24", "#38bdf8", "#fb7185", "#a78bfa", "#4ade80"];
+const SERIES_COLORS = ["#c9a45c", "#7cb85a", "#4aa8dc", "#c95545", "#b07be0", "#e2b85c"];
 
 function showError(error) {
   el.error.textContent = error?.message || String(error);
@@ -796,7 +798,7 @@ function renderHeroStats(data) {
   const hours = (data.buckets || []).map((point) => point.start);
   const points = data.buckets || [];
   const pickColor = SERIES_COLORS[0];
-  const winColor = SERIES_COLORS[3];
+  const winColor = SERIES_COLORS[1];
   el.chartHeroRates.innerHTML = lineChart(hours, [
     {
       values: points.map((point) => point.pick_rate * 100),
@@ -826,11 +828,11 @@ const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
 const GRAPH_CANVAS_MARGIN = 30;
 const GRAPH_COLORS = {
-  synergyPositive: "#c084fc",
-  synergyNegative: "#fb923c",
-  matchupNeutral: "#38bdf8",
-  matchupAdvantage: "#4ade80",
-  matchupDisadvantage: "#fb7185",
+  synergyPositive: "#7cb85a",
+  synergyNegative: "#c95545",
+  matchupNeutral: "#b3a98f",
+  matchupAdvantage: "#4aa8dc",
+  matchupDisadvantage: "#b07be0",
 };
 
 function clamp(value, min, max) {
@@ -845,9 +847,9 @@ function mixRgb(from, to, t) {
 }
 
 function ratingColor(rating, minRating, maxRating) {
-  const low = [251, 113, 133];
-  const mid = [251, 191, 36];
-  const high = [94, 234, 212];
+  const low = [201, 85, 69];
+  const mid = [201, 164, 92];
+  const high = [124, 184, 90];
   if (rating >= 1500) {
     const span = Math.max(30, maxRating - 1500);
     return mixRgb(mid, high, clamp((rating - 1500) / span, 0, 1));
@@ -1435,7 +1437,7 @@ function renderGraph() {
     const pickFraction = clamp(Number(node.pick_rate || 0) / maxPick, 0, 1);
     const circumference = 2 * Math.PI * 24;
     const arc = pickFraction > 0.004
-      ? `<circle class="node-pick" cx="0" cy="0" r="24" fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${(pickFraction * circumference).toFixed(1)} ${circumference.toFixed(1)}" transform="rotate(-90)"/>`
+      ? `<circle class="node-pick" cx="0" cy="0" r="24" fill="none" stroke="#e2b85c" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${(pickFraction * circumference).toFixed(1)} ${circumference.toFixed(1)}" transform="rotate(-90)"/>`
       : "";
     const image = node.icon_url
       ? `<image href="${esc(node.icon_url)}" x="-17" y="-17" width="34" height="34" preserveAspectRatio="xMidYMid slice" clip-path="url(#graph-clip-${node.hero_id})"/>`
@@ -1764,12 +1766,12 @@ function ratingChart(history) {
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(t("detail.chartAria"))}">
     <defs>
       <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#5eead4" stop-opacity=".28"/>
-        <stop offset="100%" stop-color="#5eead4" stop-opacity="0"/>
+        <stop offset="0%" stop-color="#c9a45c" stop-opacity=".3"/>
+        <stop offset="100%" stop-color="#c9a45c" stop-opacity="0"/>
       </linearGradient>
     </defs>
     <polygon points="${area}" fill="url(#fill)"/>
-    <polyline points="${points}" fill="none" stroke="#5eead4" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline points="${points}" fill="none" stroke="#c9a45c" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
   </svg>
   <div class="chart-note">${esc(t("detail.chartNote", {
     count: history.length,
