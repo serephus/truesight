@@ -347,6 +347,41 @@ const TRANSLATIONS = {
   },
 };
 
+const HERO_NAMES_ZH = {
+  1: "敌法师", 2: "斧王", 3: "祸乱之源", 4: "嗜血狂魔",
+  5: "水晶室女", 6: "卓尔游侠", 7: "撼地者", 8: "主宰",
+  9: "米拉娜", 10: "变体精灵", 11: "影魔", 12: "幻影长矛手",
+  13: "帕克", 14: "帕吉", 15: "剃刀", 16: "沙王",
+  17: "风暴之灵", 18: "斯温", 19: "小小", 20: "复仇之魂",
+  21: "风行者", 22: "宙斯", 23: "昆卡", 25: "莉娜",
+  26: "莱恩", 27: "暗影萨满", 28: "斯拉达", 29: "潮汐猎人",
+  30: "巫医", 31: "巫妖", 32: "力丸", 33: "谜团",
+  34: "修补匠", 35: "狙击手", 36: "瘟疫法师", 37: "术士",
+  38: "兽王", 39: "痛苦女王", 40: "剧毒术士", 41: "虚空假面",
+  42: "冥魂大帝", 43: "死亡先知", 44: "幻影刺客", 45: "帕格纳",
+  46: "圣堂刺客", 47: "冥界亚龙", 48: "露娜", 49: "龙骑士",
+  50: "戴泽", 51: "发条技师", 52: "拉席克", 53: "先知",
+  54: "噬魂鬼", 55: "黑暗贤者", 56: "克林克兹", 57: "全能骑士",
+  58: "魅惑魔女", 59: "哈斯卡", 60: "暗夜魔王", 61: "育母蜘蛛",
+  62: "赏金猎人", 63: "编织者", 64: "杰奇洛", 65: "蝙蝠骑士",
+  66: "陈", 67: "幽鬼", 68: "远古冰魄", 69: "末日使者",
+  70: "熊战士", 71: "裂魂人", 72: "矮人直升机", 73: "炼金术士",
+  74: "祈求者", 75: "沉默术士", 76: "殁境神蚀者", 77: "狼人",
+  78: "酒仙", 79: "暗影恶魔", 80: "德鲁伊", 81: "混沌骑士",
+  82: "米波", 83: "树精卫士", 84: "食人魔魔法师", 85: "不朽尸王",
+  86: "拉比克", 87: "干扰者", 88: "司夜刺客", 89: "娜迦海妖",
+  90: "光之守卫", 91: "艾欧", 92: "维萨吉", 93: "斯拉克",
+  94: "美杜莎", 95: "巨魔战将", 96: "半人马战行者", 97: "马格纳斯",
+  98: "伐木机", 99: "钢背兽", 100: "巨牙海民", 101: "天怒法师",
+  102: "亚巴顿", 103: "上古巨神", 104: "军团指挥官", 105: "工程师",
+  106: "灰烬之灵", 107: "大地之灵", 108: "孽主", 109: "恐怖利刃",
+  110: "凤凰", 111: "神谕者", 112: "寒冬飞龙", 113: "天穹守望者",
+  114: "齐天大圣", 119: "邪影芳灵", 120: "石鳞剑士", 121: "天涯墨客",
+  123: "森海飞霞", 126: "虚无之灵", 128: "电炎绝手", 129: "玛尔斯",
+  131: "百戏大王", 135: "破晓辰星", 136: "玛西", 137: "兽",
+  138: "琼英碧灵", 145: "凯", 150: "贝格至友", 155: "朗戈",
+};
+
 function detectLanguage() {
   try {
     const stored = localStorage.getItem("truesight.language");
@@ -536,6 +571,15 @@ function roleLabels(roles) {
   return (roles || []).map(roleLabel);
 }
 
+function heroDisplayName(hero) {
+  if (!hero) return "";
+  if (state.language === "zh-CN" && hero.hero_id != null) {
+    const translated = HERO_NAMES_ZH[hero.hero_id];
+    if (translated) return translated;
+  }
+  return hero.localized_name || `#${hero.hero_id ?? ""}`;
+}
+
 const SERIES_COLORS = ["#5eead4", "#fbbf24", "#38bdf8", "#fb7185", "#a78bfa", "#4ade80"];
 
 function showError(error) {
@@ -708,7 +752,7 @@ function renderStats(data) {
     : (heroes[0]?.hero_id ?? null);
   el.statHero.innerHTML = heroes.map((hero) => `
     <option value="${hero.hero_id}">${esc(t("stats.heroOption", {
-      name: hero.localized_name,
+      name: heroDisplayName(hero),
       pick: (hero.pick_rate * 100).toFixed(1),
       win: (hero.win_rate * 100).toFixed(1),
     }))}</option>`).join("");
@@ -1125,7 +1169,7 @@ function nodeTooltipHtml(node) {
   const winRate = (Number(node.win_rate || 0) * 100).toFixed(1);
   const roles = node.roles?.length ? roleLabels(node.roles.slice(0, 3)).join(", ") : "";
   return `
-    <div class="tip-title">#${node.rank} ${esc(node.localized_name)}</div>
+    <div class="tip-title">#${node.rank} ${esc(heroDisplayName(node))}</div>
     <div class="tip-line">${esc(t("graph.rating"))} <b>${num(node.rating)}</b> ±${num(node.rating_se)} · ${deltaHtml(node.delta)}</div>
     <div class="tip-line">${esc(t("graph.pickRate"))} <b>${pickRate}%</b> · ${esc(t("graph.winRate"))} <b>${winRate}%</b></div>
     <div class="tip-line">${esc(t("graph.games", { count: num(node.games) }))}${roles ? ` · ${esc(roles)}` : ""}</div>
@@ -1148,13 +1192,13 @@ function edgeTooltipHtml(edge, nodeById) {
     const favored = edge.lift >= 0 ? a : b;
     const other = edge.lift >= 0 ? b : a;
     verdict = `<div class="tip-line">${esc(t("graph.overperforms", {
-      favored: favored.localized_name,
-      other: other.localized_name,
+      favored: heroDisplayName(favored),
+      other: heroDisplayName(other),
     }))}</div>`;
   }
   return `
     <div class="tip-title">${esc(title)}</div>
-    <div class="tip-line"><b>${esc(a.localized_name)}</b> ${esc(joint)} <b>${esc(b.localized_name)}</b></div>
+    <div class="tip-line"><b>${esc(heroDisplayName(a))}</b> ${esc(joint)} <b>${esc(heroDisplayName(b))}</b></div>
     <div class="tip-line">${esc(t("graph.observedExpected", {
       observed: observed.toFixed(1),
       expected: expected.toFixed(1),
@@ -1180,7 +1224,7 @@ function renderGraphFocus(node) {
     <div class="graph-focus-card">
       ${heroIcon(node.icon, "", node.icon_url)}
       <div class="graph-focus-main">
-        <div class="hero-name">${esc(node.localized_name)}</div>
+        <div class="hero-name">${esc(heroDisplayName(node))}</div>
         <div class="hero-sub">${esc(t("graph.focusLine", {
           rank: node.rank,
           rating: num(node.rating),
@@ -1244,7 +1288,7 @@ function renderGraphRelationships(node, edges, nodeById) {
         const pp = (item.observed - item.expected) * 100;
         return `<div class="counter-row graph-rel-row">
           ${heroIcon(item.other.icon, "small", item.other.icon_url)}
-          <span class="name">${esc(item.other.localized_name)}</span>
+          <span class="name">${esc(heroDisplayName(item.other))}</span>
           <span class="games">${esc(t("detail.gamesShort", { count: num(item.edge.games) }))}</span>
           <span class="rate">${(item.observed * 100).toFixed(1)}%</span>
           <span class="pp ${pp >= 0 ? "delta-up" : "delta-down"}">${pp >= 0 ? "+" : ""}${pp.toFixed(1)}</span>
@@ -1351,7 +1395,7 @@ function renderGraph() {
       ? `<image href="${esc(node.icon_url)}" x="-17" y="-17" width="34" height="34" preserveAspectRatio="xMidYMid slice" clip-path="url(#graph-clip-${node.hero_id})"/>`
       : "";
     defs.push(`<clipPath id="graph-clip-${node.hero_id}"><circle cx="0" cy="0" r="17"/></clipPath>`);
-    const label = String(node.localized_name || `#${node.hero_id}`);
+    const label = String(heroDisplayName(node));
     const shortLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label;
     const nodeAria = t("graph.nodeAria", { name: label, rating: num(node.rating) });
     nodeMarkup.push(`<g class="${classes.join(" ")}" data-hero="${node.hero_id}"${persistentLabel ? ` data-label="1"` : ""} transform="translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(nodeAria)}">
@@ -1390,7 +1434,7 @@ function renderGraph() {
       edges: `<b>${visibleEdges.length}</b>`,
     })}</span>`,
     `<span>${focusNode
-      ? t("graph.focusedOn", { name: `<b>${esc(focusNode.localized_name)}</b>` })
+      ? t("graph.focusedOn", { name: `<b>${esc(heroDisplayName(focusNode))}</b>` })
       : esc(t("graph.unfocused"))}</span>`,
   ].join("");
 
@@ -1493,6 +1537,7 @@ function filteredHeroes() {
   const query = state.search.trim().toLowerCase();
   return state.heroes
     .filter((h) => !query
+      || heroDisplayName(h).toLowerCase().includes(query)
       || h.localized_name.toLowerCase().includes(query)
       || h.name.toLowerCase().includes(query))
     .slice()
@@ -1517,7 +1562,7 @@ function renderLeaderboard() {
         <div class="hero-cell">
           ${heroIcon(hero.icon, "", hero.icon_url)}
           <div>
-            <div class="hero-name">${esc(hero.localized_name || `#${hero.hero_id}`)}</div>
+            <div class="hero-name">${esc(heroDisplayName(hero))}</div>
             <div class="hero-sub">${esc(attrLabel(hero.primary_attr))}${hero.roles?.length ? ` · ${esc(roleLabels(hero.roles.slice(0, 2)).join(", "))}` : ""}</div>
           </div>
         </div>
@@ -1559,7 +1604,7 @@ function detailHtml(detail) {
     <div class="detail-head">
       ${heroIcon(hero.icon, "", hero.icon_url)}
       <div>
-        <h2>${esc(hero.localized_name || `#${hero.hero_id}`)}</h2>
+        <h2>${esc(heroDisplayName(hero))}</h2>
         <div class="sub">${esc(attackTypeLabel(hero.attack_type))} ${hero.primary_attr ? `· ${esc(attrLabel(hero.primary_attr))}` : ""} ${hero.roles?.length ? `· ${esc(roleLabels(hero.roles).join(", "))}` : ""}</div>
       </div>
       <div class="big-rating">
@@ -1620,7 +1665,7 @@ function counterColumns(beats, losesTo) {
       ${counters.length ? counters.map((counter) => `
         <div class="counter-row">
           ${heroIcon(counter.icon, "small", counter.icon_url)}
-          <span class="name">${esc(counter.localized_name)}</span>
+          <span class="name">${esc(heroDisplayName(counter))}</span>
           <span class="games">${esc(t("detail.gamesShort", { count: num(counter.games) }))}</span>
           <span class="rate">${(Number(counter.win_rate) * 100).toFixed(1)}%</span>
         </div>`).join("") : `<p class="muted">${esc(t("detail.notEnoughGames"))}</p>`}
