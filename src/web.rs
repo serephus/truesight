@@ -440,7 +440,7 @@ async fn graph(
     Query(query): Query<GraphQuery>,
 ) -> Result<Json<GraphResponse>, ApiError> {
     let period = parse_period(query.period.as_deref())?;
-    let min_games = query.min_games.unwrap_or(20).max(1);
+    let min_games = query.min_games.unwrap_or(100).max(1);
     let Some(snapshot) = load_snapshot(&state, period)? else {
         return Ok(Json(GraphResponse {
             period: period.as_str(),

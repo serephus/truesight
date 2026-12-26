@@ -341,29 +341,6 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; 
   gap: 10px 18px;
   margin-bottom: 12px;
 }
-.graph-control-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.graph-control-label select {
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--bg-soft);
-  color: var(--text);
-}
-.graph-control-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.graph-control-check input { accent-color: var(--accent); }
 .graph-reset {
   border: 1px solid var(--line);
   background: var(--bg-soft);

@@ -106,10 +106,10 @@ The UI is embedded in the binary and has three tabs:
   and a hero detail modal.
 - **Hero relationships** — day/week/month relationship graph. Click a hero to
   focus its strongest good and bad synergy and matchup edges; the relationship
-  panel lists its best and worst partners and counters. Edges are tested
-  against their expected win rate with a two-sided binomial z-test and guarded
-  by Benjamini–Hochberg at a 5% false discovery rate; the **Significant only**
-  toggle can include non-significant edges for inspection.
+  panel lists its best and worst partners and counters. Only edges with at
+  least 100 games are considered, and only statistically significant edges are
+  drawn: a two-sided binomial z-test against expected win rate, guarded by
+  Benjamini–Hochberg at a 5% false discovery rate.
 - **Game stats** — day or month view of games, duration, mode share, and hero
   pick/win rates. In-progress buckets are excluded so charts only show complete
   hours or days.
@@ -121,7 +121,7 @@ JSON endpoints:
 | `GET /api/health` | Uptime, checkpoint, stored match count, last snapshot times |
 | `GET /api/heroes?period=day\|week\|month` | Latest hero leaderboard |
 | `GET /api/heroes/{hero_id}?period=…&min_games=20` | Hero detail, history, matchups |
-| `GET /api/graph?period=day\|week\|month&min_games=20` | Hero relationship graph: nodes with rating/pick rate, synergy and matchup edges with observed vs expected win rates and BH-FDR significance flags |
+| `GET /api/graph?period=day\|week\|month&min_games=100` | Hero relationship graph: nodes with rating/pick rate, synergy and matchup edges with observed vs expected win rates and BH-FDR significance flags |
 | `GET /api/stats?period=day\|month` | Game stats: totals, duration, modes, heroes |
 | `GET /api/stats/heroes/{hero_id}?period=day\|month` | Pick/win-rate series for one hero |
 

@@ -8,8 +8,6 @@ const state = {
   lastFocused: null,
   graph: null,
   graphKind: "both",
-  graphMinGames: 20,
-  graphSignificantOnly: true,
   graphFocus: null,
   graphPositions: new Map(),
   graphRequest: 0,
@@ -29,8 +27,6 @@ const el = {
   graphTooltip: $("graph-tooltip"),
   graphFocus: $("graph-focus"),
   graphRelationships: $("graph-relationships"),
-  graphMinGames: $("graph-min-games"),
-  graphSignificant: $("graph-significant"),
   graphReset: $("graph-reset"),
   statsSummary: $("stats-summary"),
   chartTotalGames: $("chart-total-games"),
@@ -390,12 +386,8 @@ function edgeStrength(edge) {
   return Math.abs(edge.lift) * (Number.isFinite(edge.confidence) ? edge.confidence : 0.5);
 }
 
-function selectGraphEdges(edges, focusId, kind, significantOnly = true) {
-  const filtered = edges.filter((edge) => {
-    if (kind !== "both" && edge.kind !== kind) return false;
-    if (significantOnly && !edge.significant) return false;
-    return true;
-  });
+function selectGraphEdges(edges, focusId, kind) {
+  const filtered = edges.filter((edge) => edge.significant && (kind === "both" || edge.kind === kind));
   if (focusId != null) {
     const groups = new Map();
     for (const edge of filtered) {
@@ -585,16 +577,15 @@ function layoutGraph(nodes, edges) {
 async function loadGraph() {
   const request = ++state.graphRequest;
   const period = state.period;
-  const minGames = state.graphMinGames;
-  const data = await api(`/api/graph?period=${period}&min_games=${minGames}`);
-  if (request !== state.graphRequest || state.period !== period || state.graphMinGames !== minGames) return;
+  const data = await api(`/api/graph?period=${period}&min_games=100`);
+  if (request !== state.graphRequest || state.period !== period) return;
   state.graph = data;
   const nodes = data.nodes || [];
   if (state.graphFocus != null && !nodes.some((node) => node.hero_id === state.graphFocus)) {
     state.graphFocus = null;
   }
   ensureGraphPositions(nodes);
-  layoutGraph(nodes, selectGraphEdges(data.edges || [], null, "both", false));
+  layoutGraph(nodes, selectGraphEdges(data.edges || [], null, "both"));
   renderGraph();
 }
 
@@ -759,7 +750,7 @@ function renderGraph() {
   const focusId = state.graphFocus != null && nodeById.has(state.graphFocus) ? state.graphFocus : null;
   if (focusId == null) state.graphFocus = null;
   const focusNode = focusId != null ? nodeById.get(focusId) : null;
-  const visibleEdges = selectGraphEdges(allEdges, focusId, state.graphKind, state.graphSignificantOnly);
+  const visibleEdges = selectGraphEdges(allEdges, focusId, state.graphKind);
   const neighborIds = new Set();
   if (focusId != null) {
     neighborIds.add(focusId);
@@ -878,9 +869,7 @@ function renderGraph() {
   ].join("");
 
   renderGraphFocus(focusNode);
-  const relationshipEdges = state.graphSignificantOnly
-    ? allEdges.filter((edge) => edge.significant)
-    : allEdges;
+  const relationshipEdges = allEdges.filter((edge) => edge.significant);
   renderGraphRelationships(focusNode, relationshipEdges, nodeById);
   attachGraphEvents(visibleEdges, nodeById);
 }
@@ -1180,16 +1169,6 @@ document.querySelectorAll("#graph-kinds .tab").forEach((tab) => {
     });
     if (state.graph) renderGraph();
   });
-});
-el.graphMinGames.value = String(state.graphMinGames);
-el.graphMinGames.addEventListener("change", () => {
-  state.graphMinGames = Number(el.graphMinGames.value) || 20;
-  if (state.view === "graph") loadGraph().catch(showError);
-});
-el.graphSignificant.checked = state.graphSignificantOnly;
-el.graphSignificant.addEventListener("change", () => {
-  state.graphSignificantOnly = el.graphSignificant.checked;
-  if (state.view === "graph" && state.graph) renderGraph();
 });
 el.graphReset.addEventListener("click", () => {
   state.graphFocus = null;
