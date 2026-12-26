@@ -6,6 +6,12 @@ const state = {
   search: "",
   loading: false,
   lastFocused: null,
+  graph: null,
+  graphKind: "both",
+  graphMinGames: 20,
+  graphFocus: null,
+  graphPositions: new Map(),
+  graphRequest: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +21,15 @@ const el = {
   error: $("error"),
   summary: $("summary"),
   strengthView: $("view-strength"),
+  graphView: $("view-graph"),
   statsView: $("view-stats"),
+  graphSummary: $("graph-summary"),
+  graphCanvas: $("graph-canvas"),
+  graphTooltip: $("graph-tooltip"),
+  graphFocus: $("graph-focus"),
+  graphRelationships: $("graph-relationships"),
+  graphMinGames: $("graph-min-games"),
+  graphReset: $("graph-reset"),
   statsSummary: $("stats-summary"),
   chartTotalGames: $("chart-total-games"),
   durationCard: $("stats-duration-card"),
@@ -337,6 +351,530 @@ async function loadHeroStats(heroId) {
     <span class="legend-item"><i style="background:${winColor}"></i>Win rate</span>`;
 }
 
+const GRAPH_WIDTH = 1000;
+const GRAPH_HEIGHT = 680;
+const GRAPH_NODE_RADIUS = 19;
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function mixRgb(from, to, t) {
+  const r = Math.round(from[0] + (to[0] - from[0]) * t);
+  const g = Math.round(from[1] + (to[1] - from[1]) * t);
+  const b = Math.round(from[2] + (to[2] - from[2]) * t);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function ratingColor(rating, minRating, maxRating) {
+  const low = [251, 113, 133];
+  const mid = [251, 191, 36];
+  const high = [94, 234, 212];
+  if (rating >= 1500) {
+    const span = Math.max(30, maxRating - 1500);
+    return mixRgb(mid, high, clamp((rating - 1500) / span, 0, 1));
+  }
+  const span = Math.max(30, 1500 - minRating);
+  return mixRgb(low, mid, clamp((1500 - rating) / span, 0, 1));
+}
+
+function relativeEdgeLift(edge, heroId) {
+  return edge.kind === "against" && edge.b === heroId ? -edge.lift : edge.lift;
+}
+
+function edgeStrength(edge) {
+  return Math.abs(edge.lift) * (Number.isFinite(edge.confidence) ? edge.confidence : 0.5);
+}
+
+function selectGraphEdges(edges, focusId, kind) {
+  const filtered = kind === "both"
+    ? edges
+    : edges.filter((edge) => edge.kind === kind);
+  if (focusId != null) {
+    const groups = new Map();
+    for (const edge of filtered) {
+      if (edge.a !== focusId && edge.b !== focusId) continue;
+      const lift = relativeEdgeLift(edge, focusId);
+      const key = `${edge.kind}:${lift >= 0 ? "pos" : "neg"}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(edge);
+    }
+    const selected = [];
+    for (const group of groups.values()) {
+      group.sort((a, b) => edgeStrength(b) - edgeStrength(a));
+      selected.push(...group.slice(0, 6));
+    }
+    return selected;
+  }
+  const buckets = new Map();
+  for (const edge of filtered) {
+    for (const endpoint of [edge.a, edge.b]) {
+      const lift = relativeEdgeLift(edge, endpoint);
+      const key = `${endpoint}:${edge.kind}:${lift >= 0 ? "pos" : "neg"}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(edge);
+    }
+  }
+  const chosen = new Map();
+  for (const bucket of buckets.values()) {
+    bucket.sort((a, b) => edgeStrength(b) - edgeStrength(a));
+    const edge = bucket[0];
+    if (edge) chosen.set(`${edge.kind}:${edge.a}:${edge.b}`, edge);
+  }
+  return [...chosen.values()]
+    .sort((a, b) => edgeStrength(b) - edgeStrength(a))
+    .slice(0, 240);
+}
+
+function ensureGraphPositions(nodes) {
+  const ids = new Set(nodes.map((node) => node.hero_id));
+  for (const id of [...state.graphPositions.keys()]) {
+    if (!ids.has(id)) state.graphPositions.delete(id);
+  }
+  const sorted = nodes.slice().sort((a, b) => a.hero_id - b.hero_id);
+  sorted.forEach((node, index) => {
+    if (state.graphPositions.has(node.hero_id)) return;
+    const angle = index * 2.399963229728653 + 0.7;
+    const radius = 40 + Math.sqrt(index + 1) * 35;
+    state.graphPositions.set(node.hero_id, {
+      x: clamp(GRAPH_WIDTH / 2 + Math.cos(angle) * radius * 1.12, 34, GRAPH_WIDTH - 34),
+      y: clamp(GRAPH_HEIGHT / 2 + Math.sin(angle) * radius * 0.78, 36, GRAPH_HEIGHT - 36),
+    });
+  });
+}
+
+function layoutGraph(nodes, edges) {
+  if (!nodes.length) return;
+  const positions = nodes.map((node) => {
+    const pos = state.graphPositions.get(node.hero_id) || { x: GRAPH_WIDTH / 2, y: GRAPH_HEIGHT / 2 };
+    return { id: node.hero_id, x: pos.x, y: pos.y };
+  });
+  const indexById = new Map(positions.map((pos, index) => [pos.id, index]));
+  const edgePairs = edges
+    .map((edge) => [indexById.get(edge.a), indexById.get(edge.b)])
+    .filter(([a, b]) => a != null && b != null && a !== b);
+  const width = GRAPH_WIDTH;
+  const height = GRAPH_HEIGHT;
+  const k = Math.sqrt((width * height) / Math.max(nodes.length, 1));
+  const iterations = 220;
+  for (let iteration = 0; iteration < iterations; iteration += 1) {
+    const dispX = new Float64Array(positions.length);
+    const dispY = new Float64Array(positions.length);
+    for (let i = 0; i < positions.length; i += 1) {
+      for (let j = i + 1; j < positions.length; j += 1) {
+        let dx = positions[i].x - positions[j].x;
+        let dy = positions[i].y - positions[j].y;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 0.01) {
+          dx = ((i * 37 + j * 17) % 13 - 6) * 0.2 + 0.1;
+          dy = ((i * 29 + j * 11) % 11 - 5) * 0.2 + 0.1;
+          dist = Math.hypot(dx, dy) || 1;
+        }
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const repulsion = (k * k / dist) * 0.55;
+        dispX[i] += ux * repulsion;
+        dispY[i] += uy * repulsion;
+        dispX[j] -= ux * repulsion;
+        dispY[j] -= uy * repulsion;
+        if (dist < 52) {
+          const push = (52 - dist) * 0.5;
+          dispX[i] += ux * push;
+          dispY[i] += uy * push;
+          dispX[j] -= ux * push;
+          dispY[j] -= uy * push;
+        }
+      }
+    }
+    for (const [a, b] of edgePairs) {
+      const dx = positions[b].x - positions[a].x;
+      const dy = positions[b].y - positions[a].y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 0.01) continue;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const attraction = ((dist * dist) / k) * 0.65;
+      dispX[a] += ux * attraction;
+      dispY[a] += uy * attraction;
+      dispX[b] -= ux * attraction;
+      dispY[b] -= uy * attraction;
+    }
+    const temperature = Math.max(0.6, 90 * (1 - iteration / iterations));
+    for (let i = 0; i < positions.length; i += 1) {
+      const pos = positions[i];
+      dispX[i] += (width / 2 - pos.x) * 0.012;
+      dispY[i] += (height / 2 - pos.y) * 0.016;
+      const length = Math.hypot(dispX[i], dispY[i]);
+      if (length > 0) {
+        const step = Math.min(length, temperature);
+        pos.x += (dispX[i] / length) * step;
+        pos.y += (dispY[i] / length) * step;
+      }
+      pos.x = clamp(pos.x, 34, width - 34);
+      pos.y = clamp(pos.y, 36, height - 36);
+    }
+  }
+  for (const pos of positions) {
+    state.graphPositions.set(pos.id, { x: pos.x, y: pos.y });
+  }
+}
+
+async function loadGraph() {
+  const request = ++state.graphRequest;
+  const period = state.period;
+  const minGames = state.graphMinGames;
+  const data = await api(`/api/graph?period=${period}&min_games=${minGames}`);
+  if (request !== state.graphRequest || state.period !== period || state.graphMinGames !== minGames) return;
+  state.graph = data;
+  const nodes = data.nodes || [];
+  if (state.graphFocus != null && !nodes.some((node) => node.hero_id === state.graphFocus)) {
+    state.graphFocus = null;
+  }
+  ensureGraphPositions(nodes);
+  layoutGraph(nodes, selectGraphEdges(data.edges || [], null, "both"));
+  renderGraph();
+}
+
+function hideGraphTooltip() {
+  el.graphTooltip.hidden = true;
+  el.graphCanvas.classList.remove("node-hovering");
+  el.graphCanvas.querySelectorAll(".graph-edge.edge-active, .graph-edge.edge-dim").forEach((line) => {
+    line.classList.remove("edge-active", "edge-dim");
+  });
+}
+
+function placeGraphTooltip(event, html) {
+  const tooltip = el.graphTooltip;
+  tooltip.innerHTML = html;
+  tooltip.hidden = false;
+  const wrap = el.graphCanvas.parentElement.getBoundingClientRect();
+  const x = event.clientX - wrap.left + 16;
+  const y = event.clientY - wrap.top + 16;
+  const maxLeft = Math.max(8, wrap.width - tooltip.offsetWidth - 8);
+  const maxTop = Math.max(8, wrap.height - tooltip.offsetHeight - 8);
+  tooltip.style.left = `${clamp(x, 8, maxLeft)}px`;
+  tooltip.style.top = `${clamp(y, 8, maxTop)}px`;
+}
+
+function nodeTooltipHtml(node) {
+  const pickRate = (Number(node.pick_rate || 0) * 100).toFixed(2);
+  const winRate = (Number(node.win_rate || 0) * 100).toFixed(1);
+  const roles = node.roles?.length ? node.roles.slice(0, 3).join(", ") : "";
+  return `
+    <div class="tip-title">#${node.rank} ${esc(node.localized_name)}</div>
+    <div class="tip-line">Rating <b>${num(node.rating)}</b> ±${num(node.rating_se)} · ${deltaHtml(node.delta)}</div>
+    <div class="tip-line">Pick rate <b>${pickRate}%</b> · Win rate <b>${winRate}%</b></div>
+    <div class="tip-line">${num(node.games)} games${roles ? ` · ${esc(roles)}` : ""}</div>
+    <div class="tip-hint">Click to focus relationships</div>`;
+}
+
+function edgeTooltipHtml(edge, nodeById) {
+  const a = nodeById.get(edge.a);
+  const b = nodeById.get(edge.b);
+  if (!a || !b) return "";
+  const joint = edge.kind === "with" ? "with" : "vs";
+  const title = edge.kind === "with"
+    ? (edge.lift >= 0 ? "Plays well with" : "Plays badly with")
+    : "Matchup";
+  const observed = Number(edge.observed || 0) * 100;
+  const expected = Number(edge.expected || 0) * 100;
+  const diff = observed - expected;
+  let verdict = "";
+  if (edge.kind === "against") {
+    const favored = edge.lift >= 0 ? a : b;
+    const other = edge.lift >= 0 ? b : a;
+    verdict = `<div class="tip-line">${esc(favored.localized_name)} overperforms vs ${esc(other.localized_name)}</div>`;
+  }
+  return `
+    <div class="tip-title">${title}</div>
+    <div class="tip-line"><b>${esc(a.localized_name)}</b> ${joint} <b>${esc(b.localized_name)}</b></div>
+    <div class="tip-line">${observed.toFixed(1)}% observed · ${expected.toFixed(1)}% expected</div>
+    <div class="tip-line">Lift <b class="${diff >= 0 ? "delta-up" : "delta-down"}">${diff >= 0 ? "+" : ""}${diff.toFixed(1)} pp</b> · ${num(edge.games)} games</div>
+    ${verdict}`;
+}
+
+function renderGraphFocus(node) {
+  el.graphReset.hidden = !node;
+  if (!node) {
+    el.graphFocus.hidden = true;
+    el.graphFocus.innerHTML = "";
+    return;
+  }
+  const winRate = (Number(node.win_rate || 0) * 100).toFixed(1);
+  const pickRate = (Number(node.pick_rate || 0) * 100).toFixed(2);
+  el.graphFocus.hidden = false;
+  el.graphFocus.innerHTML = `
+    <div class="graph-focus-card">
+      ${heroIcon(node.icon, "", node.icon_url)}
+      <div class="graph-focus-main">
+        <div class="hero-name">${esc(node.localized_name)}</div>
+        <div class="hero-sub">#${node.rank} · Rating ${num(node.rating)} ${deltaHtml(node.delta)} · ${winRate}% WR · ${num(node.games)} games</div>
+      </div>
+      <span class="graph-focus-pick">${pickRate}% pick rate</span>
+      <button class="graph-detail-btn" type="button" data-graph-detail="${node.hero_id}">Hero details</button>
+    </div>`;
+  el.graphFocus.querySelector("[data-graph-detail]")?.addEventListener("click", () => {
+    openHero(node.hero_id);
+  });
+}
+
+function renderGraphRelationships(node, edges, nodeById) {
+  if (!node) {
+    el.graphRelationships.hidden = true;
+    el.graphRelationships.innerHTML = "";
+    return;
+  }
+  const focusId = node.hero_id;
+  const items = edges
+    .filter((edge) => edge.a === focusId || edge.b === focusId)
+    .map((edge) => {
+      const isA = edge.a === focusId;
+      const otherId = isA ? edge.b : edge.a;
+      const sign = edge.kind === "against" && !isA ? -1 : 1;
+      return {
+        edge,
+        other: nodeById.get(otherId),
+        lift: edge.lift * sign,
+        observed: edge.kind === "against" && !isA ? 1 - edge.observed : edge.observed,
+        expected: edge.kind === "against" && !isA ? 1 - edge.expected : edge.expected,
+      };
+    })
+    .filter((item) => item.other);
+  const columns = [
+    {
+      title: "Good with",
+      items: items.filter((i) => i.edge.kind === "with" && i.lift > 0).sort((a, b) => b.lift - a.lift),
+    },
+    {
+      title: "Bad with",
+      items: items.filter((i) => i.edge.kind === "with" && i.lift < 0).sort((a, b) => a.lift - b.lift),
+    },
+    {
+      title: "Beats",
+      items: items.filter((i) => i.edge.kind === "against" && i.lift > 0).sort((a, b) => b.lift - a.lift),
+    },
+    {
+      title: "Loses to",
+      items: items.filter((i) => i.edge.kind === "against" && i.lift < 0).sort((a, b) => a.lift - b.lift),
+    },
+  ];
+  const columnHtml = (column) => `
+    <div class="counter-col">
+      <h3>${column.title}</h3>
+      ${column.items.length ? column.items.slice(0, 5).map((item) => {
+        const pp = (item.observed - item.expected) * 100;
+        return `<div class="counter-row graph-rel-row">
+          ${heroIcon(item.other.icon, "small", item.other.icon_url)}
+          <span class="name">${esc(item.other.localized_name)}</span>
+          <span class="games">${num(item.edge.games)}g</span>
+          <span class="rate">${(item.observed * 100).toFixed(1)}%</span>
+          <span class="pp ${pp >= 0 ? "delta-up" : "delta-down"}">${pp >= 0 ? "+" : ""}${pp.toFixed(1)}</span>
+        </div>`;
+      }).join("") : `<p class="muted">No edges above the min-games filter.</p>`}
+    </div>`;
+  el.graphRelationships.hidden = false;
+  el.graphRelationships.innerHTML = `<div class="graph-relations-grid">${columns.map(columnHtml).join("")}</div>`;
+}
+
+function renderGraph() {
+  const data = state.graph;
+  if (!data) return;
+  const nodes = data.nodes || [];
+  const allEdges = data.edges || [];
+  hideGraphTooltip();
+  if (!nodes.length) {
+    el.graphSummary.innerHTML = `<span>No ratings for this period yet. The collector needs some public ranked matches first.</span>`;
+    el.graphCanvas.innerHTML = `<p class="muted chart-empty">No relationship data for this period yet.</p>`;
+    renderGraphFocus(null);
+    renderGraphRelationships(null, [], new Map());
+    return;
+  }
+  const nodeById = new Map(nodes.map((node) => [node.hero_id, node]));
+  const focusId = state.graphFocus != null && nodeById.has(state.graphFocus) ? state.graphFocus : null;
+  if (focusId == null) state.graphFocus = null;
+  const focusNode = focusId != null ? nodeById.get(focusId) : null;
+  const visibleEdges = selectGraphEdges(allEdges, focusId, state.graphKind);
+  const neighborIds = new Set();
+  if (focusId != null) {
+    neighborIds.add(focusId);
+    for (const edge of visibleEdges) {
+      if (edge.a === focusId) neighborIds.add(edge.b);
+      if (edge.b === focusId) neighborIds.add(edge.a);
+    }
+  }
+  const ratings = nodes.map((node) => Number(node.rating || 0));
+  const minRating = Math.min(...ratings);
+  const maxRating = Math.max(...ratings);
+  const maxPick = Math.max(1e-9, ...nodes.map((node) => Number(node.pick_rate || 0)));
+
+  const edgeLines = [];
+  const hitLines = [];
+  visibleEdges.forEach((edge, index) => {
+    const posA = state.graphPositions.get(edge.a);
+    const posB = state.graphPositions.get(edge.b);
+    if (!posA || !posB) return;
+    let from = posA;
+    let to = posB;
+    if (edge.kind === "against" && edge.lift < 0) {
+      from = posB;
+      to = posA;
+    }
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length;
+    const uy = dy / length;
+    const startPad = GRAPH_NODE_RADIUS + 4;
+    const endPad = GRAPH_NODE_RADIUS + (edge.kind === "against" ? 7 : 4);
+    const x1 = (from.x + ux * startPad).toFixed(1);
+    const y1 = (from.y + uy * startPad).toFixed(1);
+    const x2 = (to.x - ux * endPad).toFixed(1);
+    const y2 = (to.y - uy * endPad).toFixed(1);
+    const strength = edgeStrength(edge);
+    const width = Math.min(5, 0.8 + strength * 2.2).toFixed(2);
+    const opacity = Math.min(0.9, 0.25 + (Number(edge.confidence) || 0.5) * 0.65).toFixed(2);
+    const color = edge.kind === "with"
+      ? (edge.lift >= 0 ? "#4ade80" : "#fb7185")
+      : "#38bdf8";
+    const marker = edge.kind === "against" ? ` marker-end="url(#graph-arrow)"` : "";
+    edgeLines.push(`<line class="graph-edge" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}"${marker} stroke-linecap="round"/>`);
+    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="12"/>`);
+  });
+
+  const defs = [];
+  const nodeMarkup = [];
+  for (const node of nodes) {
+    const pos = state.graphPositions.get(node.hero_id) || { x: GRAPH_WIDTH / 2, y: GRAPH_HEIGHT / 2 };
+    const classes = ["graph-node"];
+    if (focusId != null) {
+      if (node.hero_id === focusId) classes.push("focused");
+      else if (neighborIds.has(node.hero_id)) classes.push("related");
+      else classes.push("dimmed");
+    }
+    const persistentLabel = focusId != null ? neighborIds.has(node.hero_id) : node.rank <= 12;
+    if (persistentLabel) classes.push("show-label");
+    const ringColor = ratingColor(Number(node.rating || 1500), minRating, maxRating);
+    const pickFraction = clamp(Number(node.pick_rate || 0) / maxPick, 0, 1);
+    const circumference = 2 * Math.PI * 24;
+    const arc = pickFraction > 0.004
+      ? `<circle class="node-pick" cx="0" cy="0" r="24" fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${(pickFraction * circumference).toFixed(1)} ${circumference.toFixed(1)}" transform="rotate(-90)"/>`
+      : "";
+    const image = node.icon_url
+      ? `<image href="${esc(node.icon_url)}" x="-17" y="-17" width="34" height="34" preserveAspectRatio="xMidYMid slice" clip-path="url(#graph-clip-${node.hero_id})"/>`
+      : "";
+    defs.push(`<clipPath id="graph-clip-${node.hero_id}"><circle cx="0" cy="0" r="17"/></clipPath>`);
+    const label = String(node.localized_name || `#${node.hero_id}`);
+    const shortLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label;
+    nodeMarkup.push(`<g class="${classes.join(" ")}" data-hero="${node.hero_id}"${persistentLabel ? ` data-label="1"` : ""} transform="translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(label)}: rating ${num(node.rating)}">
+      <circle class="node-hit" r="27"/>
+      <circle class="node-disc" r="19"/>
+      ${image}
+      <circle class="node-ring" r="19" fill="none" stroke="${ringColor}" stroke-width="3"/>
+      <circle class="node-pick-track" r="24"/>
+      ${arc}
+      <text class="node-label" y="38" text-anchor="middle">${esc(shortLabel)}</text>
+    </g>`);
+  }
+
+  el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="Hero relationship graph">
+    <defs>
+      <marker id="graph-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/>
+      </marker>
+      ${defs.join("")}
+    </defs>
+    <rect class="graph-bg" x="0" y="0" width="${GRAPH_WIDTH}" height="${GRAPH_HEIGHT}"/>
+    <g class="graph-edges">${edgeLines.join("")}</g>
+    <g class="graph-edge-hits">${hitLines.join("")}</g>
+    <g class="graph-nodes">${nodeMarkup.join("")}</g>
+  </svg>`;
+
+  const periodLabel = state.period[0].toUpperCase() + state.period.slice(1);
+  const windowEnd = data.window_end || data.computed_at;
+  const windowRange = data.window_start && windowEnd
+    ? `<b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b>`
+    : "";
+  el.graphSummary.innerHTML = [
+    `<span><b>${periodLabel}</b> window${windowRange ? ` · ${windowRange}` : ""}</span>`,
+    `<span><b>${nodes.length}</b> heroes · <b>${visibleEdges.length}</b> edges shown</span>`,
+    `<span>${focusNode
+      ? `Focused on <b>${esc(focusNode.localized_name)}</b> · strongest good and bad edges shown`
+      : "Top best and worst edge per hero · click a node to focus"}</span>`,
+  ].join("");
+
+  renderGraphFocus(focusNode);
+  renderGraphRelationships(focusNode, allEdges, nodeById);
+  attachGraphEvents(visibleEdges, nodeById);
+}
+
+function attachGraphEvents(visibleEdges, nodeById) {
+  const edgeElements = [...el.graphCanvas.querySelectorAll(".graph-edge")];
+  const hitElements = [...el.graphCanvas.querySelectorAll(".graph-edge-hit")];
+  const nodeElements = [...el.graphCanvas.querySelectorAll(".graph-node")];
+
+  el.graphCanvas.querySelector(".graph-bg")?.addEventListener("click", () => {
+    if (state.graphFocus != null) {
+      state.graphFocus = null;
+      renderGraph();
+    }
+  });
+
+  hitElements.forEach((hit) => {
+    const edge = visibleEdges[Number(hit.dataset.edge)];
+    if (!edge) return;
+    const line = edgeElements[Number(hit.dataset.edge)];
+    const enter = (event) => {
+      line?.classList.add("edge-active");
+      placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById));
+    };
+    hit.addEventListener("mouseenter", enter);
+    hit.addEventListener("mousemove", (event) => placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById)));
+    hit.addEventListener("mouseleave", () => {
+      line?.classList.remove("edge-active");
+      el.graphTooltip.hidden = true;
+    });
+  });
+
+  nodeElements.forEach((nodeEl) => {
+    const heroId = Number(nodeEl.dataset.hero);
+    const node = nodeById.get(heroId);
+    if (!node) return;
+    const enter = (event) => {
+      nodeEl.classList.add("show-label");
+      el.graphCanvas.classList.add("node-hovering");
+      edgeElements.forEach((line) => {
+        const edge = visibleEdges[Number(line.dataset.edge)];
+        const incident = edge && (edge.a === heroId || edge.b === heroId);
+        line.classList.toggle("edge-active", Boolean(incident));
+        line.classList.toggle("edge-dim", !incident);
+      });
+      placeGraphTooltip(event, nodeTooltipHtml(node));
+    };
+    nodeEl.addEventListener("mouseenter", enter);
+    nodeEl.addEventListener("mousemove", (event) => placeGraphTooltip(event, nodeTooltipHtml(node)));
+    nodeEl.addEventListener("mouseleave", () => {
+      if (nodeEl.dataset.label !== "1" && !nodeEl.classList.contains("related") && !nodeEl.classList.contains("focused")) {
+        nodeEl.classList.remove("show-label");
+      }
+      hideGraphTooltip();
+    });
+    const focus = () => {
+      state.graphFocus = state.graphFocus === heroId ? null : heroId;
+      renderGraph();
+    };
+    nodeEl.addEventListener("click", (event) => {
+      event.stopPropagation();
+      focus();
+    });
+    nodeEl.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        focus();
+      }
+    });
+  });
+}
+
 function renderMeta(data) {
   const patch = data.patch ? `<span>Patch <b>${esc(data.patch)}</b></span>` : "";
   const adv = Number(data.radiant_advantage || 0);
@@ -506,6 +1044,7 @@ function closeModal() {
 
 function refresh() {
   loadHeroes().catch(showError);
+  if (state.view === "graph") loadGraph().catch(showError);
   if (state.period !== "week") loadStats().catch(showError);
 }
 
@@ -522,6 +1061,7 @@ function setView(view) {
     tab.classList.toggle("active", tab.dataset.view === view);
   });
   el.strengthView.hidden = view !== "strength";
+  el.graphView.hidden = view !== "graph";
   el.statsView.hidden = view !== "stats";
   el.search.hidden = view !== "strength";
   updatePeriodTabs();
@@ -530,6 +1070,7 @@ function setView(view) {
     return;
   }
   closeModal();
+  if (view === "graph") loadGraph().catch(showError);
 }
 
 function setPeriod(period) {
@@ -553,11 +1094,35 @@ el.statHero.addEventListener("change", () => {
   state.statsHeroId = Number(el.statHero.value);
   loadHeroStats(state.statsHeroId).catch(showError);
 });
+document.querySelectorAll("#graph-kinds .tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    state.graphKind = tab.dataset.kind;
+    document.querySelectorAll("#graph-kinds .tab").forEach((other) => {
+      other.classList.toggle("active", other === tab);
+    });
+    if (state.graph) renderGraph();
+  });
+});
+el.graphMinGames.value = String(state.graphMinGames);
+el.graphMinGames.addEventListener("change", () => {
+  state.graphMinGames = Number(el.graphMinGames.value) || 20;
+  if (state.view === "graph") loadGraph().catch(showError);
+});
+el.graphReset.addEventListener("click", () => {
+  state.graphFocus = null;
+  renderGraph();
+});
 document.querySelectorAll("[data-close]").forEach((node) => {
   node.addEventListener("click", closeModal);
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeModal();
+  if (event.key !== "Escape") return;
+  if (!el.modal.hidden) {
+    closeModal();
+  } else if (state.view === "graph" && state.graphFocus != null) {
+    state.graphFocus = null;
+    renderGraph();
+  }
 });
 
 refresh();
