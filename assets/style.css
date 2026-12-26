@@ -428,13 +428,13 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .13em; 
   border-radius: 50%;
   border: 2px solid var(--accent);
 }
-.legend-arc {
+.legend-size {
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  border: 2px solid var(--accent-2);
-  border-left-color: transparent;
+  border: 2px solid var(--muted);
+  background: var(--panel-2);
 }
 .legend-width {
   display: inline-block;
@@ -485,8 +485,6 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .13em; 
 .graph-node .node-hit { fill: transparent; }
 .graph-node .node-disc { fill: #0b100d; }
 .graph-node .node-ring { filter: drop-shadow(0 0 3px rgba(0, 0, 0, .55)); }
-.graph-node .node-pick-track { fill: none; stroke: rgba(226, 184, 92, .16); stroke-width: 2.4; }
-.graph-node .node-pick { pointer-events: none; }
 .graph-node .node-label {
   fill: var(--text);
   font-size: 10px;

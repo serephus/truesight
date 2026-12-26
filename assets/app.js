@@ -21,7 +21,7 @@ const TRANSLATIONS = {
     "app.graphRefresh": "Refresh",
     "app.graphReset": "Clear focus",
     "app.graphLegendRing": "Ring: rating",
-    "app.graphLegendArc": "Arc: pick rate",
+    "app.graphLegendArc": "Avatar size: pick rate",
     "app.graphLegendGood": "Good synergy",
     "app.graphLegendBad": "Bad synergy",
     "app.graphLegendNeutral": "Neutral",
@@ -197,7 +197,7 @@ const TRANSLATIONS = {
     "app.graphRefresh": "刷新",
     "app.graphReset": "清除聚焦",
     "app.graphLegendRing": "圆环：评分",
-    "app.graphLegendArc": "弧线：选取率",
+    "app.graphLegendArc": "头像大小：选取率",
     "app.graphLegendGood": "配合良好",
     "app.graphLegendBad": "配合不佳",
     "app.graphLegendNeutral": "中性",
@@ -476,6 +476,11 @@ const el = {
 
 const CDN = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes";
 
+function avatarIconUrl(icon, fallback = "") {
+  if (icon) return `${CDN}/icons/${encodeURIComponent(icon)}.png`;
+  return fallback || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : "");
+}
+
 function applyStaticTranslations() {
   document.title = t("app.title");
   document.documentElement.lang = state.language;
@@ -512,8 +517,10 @@ function num(value, digits = 0) {
   });
 }
 
-function heroIcon(icon, cls = "", iconUrl = "") {
-  const url = iconUrl || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : "");
+function heroIcon(icon, cls = "", iconUrl = "", useAvatar = true) {
+  const url = useAvatar && icon
+    ? avatarIconUrl(icon, iconUrl)
+    : (iconUrl || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : ""));
   if (!url) return `<span class="hero-icon ${cls}"></span>`;
   return `<img class="hero-icon ${cls}" loading="lazy" alt="" src="${esc(url)}">`;
 }
@@ -824,6 +831,8 @@ function renderHeroStats(data) {
 const GRAPH_WIDTH = 1000;
 const GRAPH_HEIGHT = 680;
 const GRAPH_NODE_RADIUS = 19;
+const GRAPH_NODE_MIN_RADIUS = 14;
+const GRAPH_NODE_MAX_RADIUS = 23;
 const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
 const GRAPH_CANVAS_MARGIN = 30;
@@ -856,6 +865,12 @@ function ratingColor(rating, minRating, maxRating) {
   }
   const span = Math.max(30, 1500 - minRating);
   return mixRgb(low, mid, clamp((1500 - rating) / span, 0, 1));
+}
+
+function graphNodeRadius(pickRate, maxPickRate) {
+  const share = maxPickRate > 0 ? clamp(Number(pickRate || 0) / maxPickRate, 0, 1) : 0;
+  return GRAPH_NODE_MIN_RADIUS
+    + (GRAPH_NODE_MAX_RADIUS - GRAPH_NODE_MIN_RADIUS) * Math.sqrt(share);
 }
 
 function relativeEdgeLift(edge, heroId) {
@@ -1365,6 +1380,9 @@ function renderGraph() {
   const minRating = Math.min(...ratings);
   const maxRating = Math.max(...ratings);
   const maxPick = Math.max(1e-9, ...nodes.map((node) => Number(node.pick_rate || 0)));
+  const nodeRadiusById = new Map(
+    nodes.map((node) => [node.hero_id, graphNodeRadius(node.pick_rate, maxPick)]),
+  );
 
   const edgeLines = [];
   const hitLines = [];
@@ -1378,19 +1396,25 @@ function renderGraph() {
     if (!posA || !posB) return;
     let from = posA;
     let to = posB;
+    let fromId = edge.a;
+    let toId = edge.b;
     if (edge.kind === "against" && edge.lift < 0) {
       from = posB;
       to = posA;
+      fromId = edge.b;
+      toId = edge.a;
     }
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const length = Math.hypot(dx, dy) || 1;
     const ux = dx / length;
     const uy = dy / length;
-    const startPad = GRAPH_NODE_RADIUS + 4;
+    const fromRadius = nodeRadiusById.get(fromId) || GRAPH_NODE_RADIUS;
+    const toRadius = nodeRadiusById.get(toId) || GRAPH_NODE_RADIUS;
+    const startPad = fromRadius + 4;
     const hasArrow = edge.kind === "against";
-    const endPad = GRAPH_NODE_RADIUS + (hasArrow ? GRAPH_ARROW_LENGTH + 4 : 4);
-    const hitEndPad = GRAPH_NODE_RADIUS + 4;
+    const endPad = toRadius + (hasArrow ? GRAPH_ARROW_LENGTH + 4 : 4);
+    const hitEndPad = toRadius + 4;
     const x1 = (from.x + ux * startPad).toFixed(1);
     const y1 = (from.y + uy * startPad).toFixed(1);
     const x2 = (to.x - ux * endPad).toFixed(1);
@@ -1434,26 +1458,22 @@ function renderGraph() {
     const persistentLabel = focusId != null ? neighborIds.has(node.hero_id) : node.rank <= 12;
     if (persistentLabel) classes.push("show-label");
     const ringColor = ratingColor(Number(node.rating || 1500), minRating, maxRating);
-    const pickFraction = clamp(Number(node.pick_rate || 0) / maxPick, 0, 1);
-    const circumference = 2 * Math.PI * 24;
-    const arc = pickFraction > 0.004
-      ? `<circle class="node-pick" cx="0" cy="0" r="24" fill="none" stroke="#e2b85c" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${(pickFraction * circumference).toFixed(1)} ${circumference.toFixed(1)}" transform="rotate(-90)"/>`
+    const nodeRadius = nodeRadiusById.get(node.hero_id) || GRAPH_NODE_RADIUS;
+    const imageRadius = nodeRadius - 2;
+    const avatarUrl = avatarIconUrl(node.icon, node.icon_url);
+    const image = avatarUrl
+      ? `<image href="${esc(avatarUrl)}" x="${-imageRadius}" y="${-imageRadius}" width="${imageRadius * 2}" height="${imageRadius * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#graph-clip-${node.hero_id})"/>`
       : "";
-    const image = node.icon_url
-      ? `<image href="${esc(node.icon_url)}" x="-17" y="-17" width="34" height="34" preserveAspectRatio="xMidYMid slice" clip-path="url(#graph-clip-${node.hero_id})"/>`
-      : "";
-    defs.push(`<clipPath id="graph-clip-${node.hero_id}"><circle cx="0" cy="0" r="17"/></clipPath>`);
+    defs.push(`<clipPath id="graph-clip-${node.hero_id}"><circle cx="0" cy="0" r="${imageRadius}"/></clipPath>`);
     const label = String(heroDisplayName(node));
     const shortLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label;
     const nodeAria = t("graph.nodeAria", { name: label, rating: num(node.rating) });
     nodeMarkup.push(`<g class="${classes.join(" ")}" data-hero="${node.hero_id}"${persistentLabel ? ` data-label="1"` : ""} transform="translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(nodeAria)}">
-      <circle class="node-hit" r="27"/>
-      <circle class="node-disc" r="19"/>
+      <circle class="node-hit" r="${nodeRadius + 8}"/>
+      <circle class="node-disc" r="${nodeRadius}"/>
       ${image}
-      <circle class="node-ring" r="19" fill="none" stroke="${ringColor}" stroke-width="3"/>
-      <circle class="node-pick-track" r="24"/>
-      ${arc}
-      <text class="node-label" y="38" text-anchor="middle">${esc(shortLabel)}</text>
+      <circle class="node-ring" r="${nodeRadius}" fill="none" stroke="${ringColor}" stroke-width="3"/>
+      <text class="node-label" y="${nodeRadius + 17}" text-anchor="middle">${esc(shortLabel)}</text>
     </g>`);
   }
 
@@ -1724,7 +1744,7 @@ function detailHtml(detail) {
   const winRate = Number(hero.win_rate || 0) * 100;
   return `
     <div class="detail-head">
-      ${heroIcon(hero.icon, "", hero.icon_url)}
+      ${heroIcon(hero.icon, "", hero.icon_url, false)}
       <div>
         <h2>${esc(heroDisplayName(hero))}</h2>
         <div class="sub">${esc(attackTypeLabel(hero.attack_type))} ${hero.primary_attr ? `· ${esc(attrLabel(hero.primary_attr))}` : ""} ${hero.roles?.length ? `· ${esc(roleLabels(hero.roles).join(", "))}` : ""}</div>
