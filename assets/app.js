@@ -129,9 +129,6 @@ const TRANSLATIONS = {
     "graph.significant": "significant",
     "graph.notSignificant": "not significant",
     "graph.fdr": "(FDR 5%)",
-    "graph.focusLine": "#{rank} · Rating {rating} {delta} · {win}% WR · {games} games",
-    "graph.pickRateValue": "{rate}% pick rate",
-    "graph.heroDetails": "Hero details",
     "graph.window": "window",
     "graph.summaryEdges": "{nodes} heroes · {edges} edges shown",
     "graph.focusedOn": "Focused on {name} · strongest good and bad edges shown",
@@ -302,9 +299,6 @@ const TRANSLATIONS = {
     "graph.significant": "显著",
     "graph.notSignificant": "不显著",
     "graph.fdr": "FDR 5%",
-    "graph.focusLine": "#{rank} · 评分 {rating} {delta} · 胜率 {win}% · {games} 场",
-    "graph.pickRateValue": "{rate}% 选取率",
-    "graph.heroDetails": "英雄详情",
     "graph.window": "窗口",
     "graph.summaryEdges": "{nodes} 名英雄 · 显示 {edges} 条连线",
     "graph.focusedOn": "聚焦 {name} · 显示最强的好/差关系",
@@ -445,7 +439,6 @@ const el = {
   graphSummary: $("graph-summary"),
   graphCanvas: $("graph-canvas"),
   graphTooltip: $("graph-tooltip"),
-  graphFocus: $("graph-focus"),
   graphRefresh: $("graph-refresh"),
   graphReset: $("graph-reset"),
   statsSummary: $("stats-summary"),
@@ -1307,37 +1300,6 @@ function edgeTooltipHtml(edge, nodeById, preferredHeroId = null) {
     ${verdict}`;
 }
 
-function renderGraphFocus(node) {
-  el.graphReset.hidden = !node;
-  if (!node) {
-    el.graphFocus.hidden = true;
-    el.graphFocus.innerHTML = "";
-    return;
-  }
-  const winRate = (Number(node.win_rate || 0) * 100).toFixed(1);
-  const pickRate = (Number(node.pick_rate || 0) * 100).toFixed(2);
-  el.graphFocus.hidden = false;
-  el.graphFocus.innerHTML = `
-    <div class="graph-focus-card">
-      ${heroIcon(node.icon, "", node.icon_url)}
-      <div class="graph-focus-main">
-        <div class="hero-name">${esc(heroDisplayName(node))}</div>
-        <div class="hero-sub">${esc(t("graph.focusLine", {
-          rank: node.rank,
-          rating: num(node.rating),
-          delta: "",
-          win: winRate,
-          games: num(node.games),
-        })).replace("  ", " ")} ${deltaHtml(node.delta)}</div>
-      </div>
-      <span class="graph-focus-pick">${esc(t("graph.pickRateValue", { rate: pickRate }))}</span>
-      <button class="graph-detail-btn" type="button" data-graph-detail="${node.hero_id}">${esc(t("graph.heroDetails"))}</button>
-    </div>`;
-  el.graphFocus.querySelector("[data-graph-detail]")?.addEventListener("click", () => {
-    openHero(node.hero_id);
-  });
-}
-
 function renderGraph() {
   const data = state.graph;
   if (!data) return;
@@ -1347,7 +1309,7 @@ function renderGraph() {
   if (!nodes.length) {
     el.graphSummary.innerHTML = `<span>${esc(t("graph.noRatingsPeriod"))}</span>`;
     el.graphCanvas.innerHTML = `<p class="muted chart-empty">${esc(t("graph.noRelationshipData"))}</p>`;
-    renderGraphFocus(null);
+    el.graphReset.hidden = true;
     return;
   }
   const nodeById = new Map(nodes.map((node) => [node.hero_id, node]));
@@ -1499,7 +1461,7 @@ function renderGraph() {
       : esc(t("graph.unfocused"))}</span>`,
   ].join("");
 
-  renderGraphFocus(focusNode);
+  el.graphReset.hidden = focusNode == null;
   attachGraphEvents(visibleEdges, nodeById);
 }
 
