@@ -851,8 +851,8 @@ function renderHeroStats(data) {
     <span class="legend-item"><i style="background:${winColor}"></i>${esc(t("stats.winRate"))}</span>`;
 }
 
-const GRAPH_WIDTH = 1000;
-const GRAPH_HEIGHT = 680;
+const GRAPH_WIDTH = 1120;
+const GRAPH_HEIGHT = 630;
 const GRAPH_NODE_RADIUS = 19;
 const GRAPH_NODE_MIN_RADIUS = 14;
 const GRAPH_NODE_MAX_RADIUS = 23;
@@ -1066,9 +1066,31 @@ function layoutGraph(nodes, edges, significantEdges = edges) {
   }
 
   separateGraphNodes(positions, GRAPH_MIN_NODE_DISTANCE);
+  fitGraphPositions(positions);
   const assigned = assignGraphSlots(nodes, positions, edges, significantEdges);
   for (const pos of assigned) {
     state.graphPositions.set(pos.id, { x: pos.x, y: pos.y });
+  }
+}
+
+function fitGraphPositions(positions) {
+  if (positions.length < 2) return;
+  const minX = Math.min(...positions.map((pos) => pos.x));
+  const maxX = Math.max(...positions.map((pos) => pos.x));
+  const minY = Math.min(...positions.map((pos) => pos.y));
+  const maxY = Math.max(...positions.map((pos) => pos.y));
+  const spanX = Math.max(maxX - minX, 1);
+  const spanY = Math.max(maxY - minY, 1);
+  const availableX = GRAPH_WIDTH - GRAPH_CANVAS_MARGIN * 2;
+  const availableY = GRAPH_HEIGHT - GRAPH_CANVAS_MARGIN * 2;
+  const scale = Math.min(availableX / spanX, availableY / spanY);
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  const targetX = GRAPH_WIDTH / 2;
+  const targetY = GRAPH_HEIGHT / 2;
+  for (const pos of positions) {
+    pos.x = targetX + (pos.x - centerX) * scale;
+    pos.y = targetY + (pos.y - centerY) * scale;
   }
 }
 
@@ -1869,6 +1891,7 @@ function updatePeriodTabs() {
 
 function setView(view) {
   state.view = view;
+  document.body.dataset.view = view;
   document.querySelectorAll("#views .view-tab").forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.view === view);
   });
