@@ -476,9 +476,28 @@ const el = {
 
 const CDN = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes";
 
+function usesLocalAssets() {
+  return window.location.protocol !== "file:";
+}
+
 function avatarIconUrl(icon, fallback = "") {
-  if (icon) return `${CDN}/icons/${encodeURIComponent(icon)}.png`;
+  if (icon) {
+    const encoded = encodeURIComponent(icon);
+    return usesLocalAssets()
+      ? `/hero-icons/${encoded}.png`
+      : `${CDN}/icons/${encoded}.png`;
+  }
   return fallback || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : "");
+}
+
+function heroPortraitUrl(icon, fallback = "") {
+  if (icon) {
+    const encoded = encodeURIComponent(icon);
+    return usesLocalAssets()
+      ? `/hero-portraits/${encoded}.png`
+      : (fallback || `${CDN}/${encoded}.png`);
+  }
+  return fallback || "";
 }
 
 function applyStaticTranslations() {
@@ -518,9 +537,9 @@ function num(value, digits = 0) {
 }
 
 function heroIcon(icon, cls = "", iconUrl = "", useAvatar = true) {
-  const url = useAvatar && icon
-    ? avatarIconUrl(icon, iconUrl)
-    : (iconUrl || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : ""));
+  const url = icon
+    ? (useAvatar ? avatarIconUrl(icon, iconUrl) : heroPortraitUrl(icon, iconUrl))
+    : (iconUrl || "");
   if (!url) return `<span class="hero-icon ${cls}"></span>`;
   return `<img class="hero-icon ${cls}" loading="lazy" alt="" src="${esc(url)}">`;
 }

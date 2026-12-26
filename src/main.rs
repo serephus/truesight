@@ -1,6 +1,7 @@
 mod codec;
 mod collector;
 mod config;
+mod hero_assets;
 mod hero_data;
 mod heroes;
 mod model;

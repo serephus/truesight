@@ -115,6 +115,10 @@ The UI is embedded in the binary and has three tabs:
   pick/win rates. In-progress buckets are excluded so charts only show complete
   hours or days.
 
+Hero avatar icons and portraits for the built-in hero list are embedded in the
+binary from `assets/hero-icons` and `assets/hero-portraits`. New heroes without
+embedded assets fall back to Valve's Steam CDN.
+
 JSON endpoints:
 
 | Endpoint | Purpose |

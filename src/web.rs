@@ -1,3 +1,4 @@
+use crate::hero_assets;
 use crate::hero_data;
 use crate::model::{HistoryPoint, HourlyGameStats, ModelRecord, RatingRecord, SnapshotRecord};
 use crate::period::RatingPeriod;
@@ -9,7 +10,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{HeaderName, HeaderValue, StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
 use serde::{Deserialize, Serialize};
@@ -113,6 +114,8 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/static/app.js", get(app_js))
         .route("/static/style.css", get(style_css))
+        .route("/hero-icons/{file}", get(hero_icon))
+        .route("/hero-portraits/{file}", get(hero_portrait))
         .route("/api/health", get(health))
         .route("/api/heroes", get(heroes))
         .route("/api/graph", get(graph))
@@ -223,6 +226,50 @@ async fn style_css() -> impl IntoResponse {
         ],
         STYLE_CSS,
     )
+}
+
+async fn hero_icon(Path(file): Path<String>) -> Response {
+    serve_hero_asset(&file, "icons", hero_assets::hero_icon)
+}
+
+async fn hero_portrait(Path(file): Path<String>) -> Response {
+    serve_hero_asset(&file, "", hero_assets::hero_portrait)
+}
+
+fn serve_hero_asset(
+    file: &str,
+    remote_subdir: &str,
+    lookup: fn(&str) -> Option<&'static [u8]>,
+) -> Response {
+    let Some(slug) = file.strip_suffix(".png") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if slug.is_empty()
+        || !slug
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if let Some(bytes) = lookup(slug) {
+        return (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response();
+    }
+    let prefix = if remote_subdir.is_empty() {
+        String::new()
+    } else {
+        format!("{remote_subdir}/")
+    };
+    Redirect::temporary(&format!(
+        "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/{prefix}{slug}.png"
+    ))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1705,6 +1752,73 @@ mod tests {
             .to_str()
             .unwrap()
             .to_owned()
+    }
+
+    #[tokio::test]
+    async fn hero_assets_are_served_locally_with_cdn_fallback() {
+        use tower::ServiceExt;
+
+        let app = router(test_state());
+        let icon_response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/hero-icons/antimage.png")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(icon_response.status(), StatusCode::OK);
+        assert_eq!(
+            icon_response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/png"
+        );
+        assert!(
+            !axum::body::to_bytes(icon_response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let portrait_response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/hero-portraits/antimage.png")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(portrait_response.status(), StatusCode::OK);
+
+        let fallback_response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/hero-icons/future_hero.png")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fallback_response.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(
+            fallback_response.headers().get(header::LOCATION).unwrap(),
+            "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/icons/future_hero.png"
+        );
+
+        let invalid_response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/hero-icons/bad!slug.png")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid_response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
