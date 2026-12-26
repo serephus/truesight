@@ -449,9 +449,9 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; 
   overflow: hidden;
 }
 .graph-svg { display: block; width: 100%; height: auto; }
-.graph-edge { transition: stroke-opacity .12s ease; pointer-events: none; }
-.graph-edge.edge-dim { stroke-opacity: .06 !important; }
-.graph-edge.edge-active { stroke-opacity: 1 !important; }
+.graph-edge { transition: opacity .12s ease, stroke-opacity .12s ease; pointer-events: none; }
+.graph-edge.edge-dim { opacity: .06 !important; stroke-opacity: .06 !important; }
+.graph-edge.edge-active { opacity: 1 !important; stroke-opacity: 1 !important; }
 .graph-edge-hit { cursor: pointer; }
 .graph-node { cursor: pointer; outline: none; }
 .graph-node .node-hit { fill: transparent; }
