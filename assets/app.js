@@ -851,11 +851,11 @@ function renderHeroStats(data) {
     <span class="legend-item"><i style="background:${winColor}"></i>${esc(t("stats.winRate"))}</span>`;
 }
 
-const GRAPH_WIDTH = 1000;
-const GRAPH_HEIGHT = 680;
+let GRAPH_WIDTH = 1120;
+const GRAPH_HEIGHT = 600;
 const GRAPH_NODE_RADIUS = 19;
-const GRAPH_NODE_MIN_RADIUS = 14;
-const GRAPH_NODE_MAX_RADIUS = 23;
+const GRAPH_NODE_MIN_RADIUS = 17;
+const GRAPH_NODE_MAX_RADIUS = 28;
 const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
 const GRAPH_CANVAS_MARGIN = 30;
@@ -1066,9 +1066,42 @@ function layoutGraph(nodes, edges, significantEdges = edges) {
   }
 
   separateGraphNodes(positions, GRAPH_MIN_NODE_DISTANCE);
+  fitGraphPositions(positions);
   const assigned = assignGraphSlots(nodes, positions, edges, significantEdges);
   for (const pos of assigned) {
     state.graphPositions.set(pos.id, { x: pos.x, y: pos.y });
+  }
+}
+
+function updateGraphFrame() {
+  const rect = el.graphCanvas.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    GRAPH_WIDTH = Math.round(clamp(GRAPH_HEIGHT * (rect.width / rect.height), 840, 1900));
+  }
+}
+
+function fitGraphPositions(positions) {
+  if (positions.length < 2) return;
+  const minX = Math.min(...positions.map((pos) => pos.x));
+  const maxX = Math.max(...positions.map((pos) => pos.x));
+  const minY = Math.min(...positions.map((pos) => pos.y));
+  const maxY = Math.max(...positions.map((pos) => pos.y));
+  const spanX = Math.max(maxX - minX, 1);
+  const spanY = Math.max(maxY - minY, 1);
+  const padX = 55;
+  const padTop = 34;
+  const padBottom = 64;
+  const availableX = GRAPH_WIDTH - padX * 2;
+  const availableY = GRAPH_HEIGHT - padTop - padBottom;
+  const scaleX = availableX / spanX;
+  const scaleY = availableY / spanY;
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  const targetX = GRAPH_WIDTH / 2;
+  const targetY = padTop + availableY / 2;
+  for (const pos of positions) {
+    pos.x = targetX + (pos.x - centerX) * scaleX;
+    pos.y = targetY + (pos.y - centerY) * scaleY;
   }
 }
 
@@ -1196,6 +1229,7 @@ async function loadGraph({ force = false } = {}) {
   if (state.graphFocus != null && !nodes.some((node) => node.hero_id === state.graphFocus)) {
     state.graphFocus = null;
   }
+  updateGraphFrame();
   ensureGraphPositions(nodes);
   const allEdges = data.edges || [];
   layoutGraph(
@@ -1869,6 +1903,7 @@ function updatePeriodTabs() {
 
 function setView(view) {
   state.view = view;
+  document.body.dataset.view = view;
   document.querySelectorAll("#views .view-tab").forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.view === view);
   });
@@ -1973,4 +2008,22 @@ setInterval(() => {
 }, 60_000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
+});
+let graphResizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(graphResizeTimer);
+  graphResizeTimer = setTimeout(() => {
+    if (state.view !== "graph" || !state.graph) return;
+    const previousWidth = GRAPH_WIDTH;
+    updateGraphFrame();
+    if (GRAPH_WIDTH === previousWidth) return;
+    const nodes = state.graph.nodes || [];
+    const allEdges = state.graph.edges || [];
+    layoutGraph(
+      nodes,
+      selectGraphEdges(allEdges, null, "both"),
+      allEdges.filter((edge) => edge.significant),
+    );
+    renderGraph();
+  }, 180);
 });
