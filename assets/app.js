@@ -1,6 +1,8 @@
 const TRANSLATIONS = {
   en: {
     "app.title": "Truesight — Dota 2 hero strength",
+    "app.brandPrimary": "Truth",
+    "app.brandAccent": "sight",
     "app.loadingRatings": "Loading ratings…",
     "app.viewsAria": "Views",
     "app.navStrength": "Hero strength",
@@ -176,7 +178,9 @@ const TRANSLATIONS = {
     "role.pusher": "Pusher",
   },
   "zh-CN": {
-    "app.title": "Truesight — Dota 2 英雄强度",
+    "app.title": "真视 — Dota 2 英雄强度",
+    "app.brandPrimary": "真",
+    "app.brandAccent": "视",
     "app.loadingRatings": "正在加载评分…",
     "app.viewsAria": "视图",
     "app.navStrength": "英雄强度",
@@ -615,7 +619,7 @@ function heroDisplayName(hero) {
   return hero.localized_name || `#${hero.hero_id ?? ""}`;
 }
 
-const SERIES_COLORS = ["#c9a45c", "#7cb85a", "#4aa8dc", "#c95545", "#b07be0", "#e2b85c"];
+const SERIES_COLORS = ["#d4b06a", "#62c787", "#56a8e8", "#e06a63", "#a98cf2", "#e8c984"];
 
 function showError(error) {
   el.error.textContent = error?.message || String(error);
@@ -856,11 +860,11 @@ const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
 const GRAPH_CANVAS_MARGIN = 30;
 const GRAPH_COLORS = {
-  synergyPositive: "#7cb85a",
-  synergyNegative: "#c95545",
-  matchupNeutral: "#b3a98f",
-  matchupAdvantage: "#4aa8dc",
-  matchupDisadvantage: "#b07be0",
+  synergyPositive: "#62c787",
+  synergyNegative: "#e06a63",
+  matchupNeutral: "#aab3bd",
+  matchupAdvantage: "#56a8e8",
+  matchupDisadvantage: "#a98cf2",
 };
 
 function clamp(value, min, max) {
@@ -875,9 +879,9 @@ function mixRgb(from, to, t) {
 }
 
 function ratingColor(rating, minRating, maxRating) {
-  const low = [201, 85, 69];
-  const mid = [201, 164, 92];
-  const high = [124, 184, 90];
+  const low = [224, 106, 99];
+  const mid = [212, 176, 106];
+  const high = [98, 199, 135];
   if (rating >= 1500) {
     const span = Math.max(30, maxRating - 1500);
     return mixRgb(mid, high, clamp((rating - 1500) / span, 0, 1));
@@ -1805,12 +1809,12 @@ function ratingChart(history) {
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(t("detail.chartAria"))}">
     <defs>
       <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#c9a45c" stop-opacity=".3"/>
-        <stop offset="100%" stop-color="#c9a45c" stop-opacity="0"/>
+        <stop offset="0%" stop-color="#d4b06a" stop-opacity=".3"/>
+        <stop offset="100%" stop-color="#d4b06a" stop-opacity="0"/>
       </linearGradient>
     </defs>
     <polygon points="${area}" fill="url(#fill)"/>
-    <polyline points="${points}" fill="none" stroke="#c9a45c" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline points="${points}" fill="none" stroke="#d4b06a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
   </svg>
   <div class="chart-note">${esc(t("detail.chartNote", {
     count: history.length,
