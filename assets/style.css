@@ -355,6 +355,15 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; 
   background: var(--bg-soft);
   color: var(--text);
 }
+.graph-control-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.graph-control-check input { accent-color: var(--accent); }
 .graph-reset {
   border: 1px solid var(--line);
   background: var(--bg-soft);

@@ -9,6 +9,7 @@ const state = {
   graph: null,
   graphKind: "both",
   graphMinGames: 20,
+  graphSignificantOnly: true,
   graphFocus: null,
   graphPositions: new Map(),
   graphRequest: 0,
@@ -29,6 +30,7 @@ const el = {
   graphFocus: $("graph-focus"),
   graphRelationships: $("graph-relationships"),
   graphMinGames: $("graph-min-games"),
+  graphSignificant: $("graph-significant"),
   graphReset: $("graph-reset"),
   statsSummary: $("stats-summary"),
   chartTotalGames: $("chart-total-games"),
@@ -388,10 +390,12 @@ function edgeStrength(edge) {
   return Math.abs(edge.lift) * (Number.isFinite(edge.confidence) ? edge.confidence : 0.5);
 }
 
-function selectGraphEdges(edges, focusId, kind) {
-  const filtered = kind === "both"
-    ? edges
-    : edges.filter((edge) => edge.kind === kind);
+function selectGraphEdges(edges, focusId, kind, significantOnly = true) {
+  const filtered = edges.filter((edge) => {
+    if (kind !== "both" && edge.kind !== kind) return false;
+    if (significantOnly && !edge.significant) return false;
+    return true;
+  });
   if (focusId != null) {
     const groups = new Map();
     for (const edge of filtered) {
@@ -590,7 +594,7 @@ async function loadGraph() {
     state.graphFocus = null;
   }
   ensureGraphPositions(nodes);
-  layoutGraph(nodes, selectGraphEdges(data.edges || [], null, "both"));
+  layoutGraph(nodes, selectGraphEdges(data.edges || [], null, "both", false));
   renderGraph();
 }
 
@@ -649,6 +653,9 @@ function edgeTooltipHtml(edge, nodeById) {
     <div class="tip-line"><b>${esc(a.localized_name)}</b> ${joint} <b>${esc(b.localized_name)}</b></div>
     <div class="tip-line">${observed.toFixed(1)}% observed · ${expected.toFixed(1)}% expected</div>
     <div class="tip-line">Lift <b class="${diff >= 0 ? "delta-up" : "delta-down"}">${diff >= 0 ? "+" : ""}${diff.toFixed(1)} pp</b> · ${num(edge.games)} games</div>
+    <div class="tip-line">z = <b>${Number(edge.z || 0).toFixed(2)}</b> · ${edge.significant
+      ? `<span class="delta-up">significant</span>`
+      : `<span class="delta-down">not significant</span>`} (FDR 5%)</div>
     ${verdict}`;
 }
 
@@ -752,7 +759,7 @@ function renderGraph() {
   const focusId = state.graphFocus != null && nodeById.has(state.graphFocus) ? state.graphFocus : null;
   if (focusId == null) state.graphFocus = null;
   const focusNode = focusId != null ? nodeById.get(focusId) : null;
-  const visibleEdges = selectGraphEdges(allEdges, focusId, state.graphKind);
+  const visibleEdges = selectGraphEdges(allEdges, focusId, state.graphKind, state.graphSignificantOnly);
   const neighborIds = new Set();
   if (focusId != null) {
     neighborIds.add(focusId);
@@ -871,7 +878,10 @@ function renderGraph() {
   ].join("");
 
   renderGraphFocus(focusNode);
-  renderGraphRelationships(focusNode, allEdges, nodeById);
+  const relationshipEdges = state.graphSignificantOnly
+    ? allEdges.filter((edge) => edge.significant)
+    : allEdges;
+  renderGraphRelationships(focusNode, relationshipEdges, nodeById);
   attachGraphEvents(visibleEdges, nodeById);
 }
 
@@ -1175,6 +1185,11 @@ el.graphMinGames.value = String(state.graphMinGames);
 el.graphMinGames.addEventListener("change", () => {
   state.graphMinGames = Number(el.graphMinGames.value) || 20;
   if (state.view === "graph") loadGraph().catch(showError);
+});
+el.graphSignificant.checked = state.graphSignificantOnly;
+el.graphSignificant.addEventListener("change", () => {
+  state.graphSignificantOnly = el.graphSignificant.checked;
+  if (state.view === "graph" && state.graph) renderGraph();
 });
 el.graphReset.addEventListener("click", () => {
   state.graphFocus = null;

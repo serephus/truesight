@@ -39,6 +39,7 @@ const STYLE_CSS: &str = include_str!("../assets/style.css");
 const PAIR_CACHE_TTL: Duration = Duration::from_secs(60);
 const HERO_META_CACHE_TTL: Duration = Duration::from_secs(300);
 const EDGE_PRIOR_GAMES: f64 = 20.0;
+const EDGE_FDR: f64 = 0.05;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 const MODE_SERIES_LIMIT: usize = 5;
@@ -418,6 +419,9 @@ struct GraphEdge {
     expected: f64,
     lift: f64,
     confidence: f64,
+    z: f64,
+    p_value: f64,
+    significant: bool,
 }
 
 #[derive(Serialize)]
@@ -458,6 +462,13 @@ async fn graph(
         && cached.window_start == window_start
         && cached.window_end == window_end
     {
+        let mut edges: Vec<GraphEdge> = cached
+            .edges
+            .iter()
+            .filter(|edge| edge.games >= min_games)
+            .cloned()
+            .collect();
+        mark_significant(&mut edges, EDGE_FDR);
         return Ok(Json(GraphResponse {
             period: period.as_str(),
             computed_at,
@@ -465,12 +476,7 @@ async fn graph(
             window_end,
             min_games,
             nodes: cached.nodes.clone(),
-            edges: cached
-                .edges
-                .iter()
-                .filter(|edge| edge.games >= min_games)
-                .cloned()
-                .collect(),
+            edges,
         }));
     }
 
@@ -552,6 +558,12 @@ async fn graph(
         },
     );
 
+    let mut response_edges: Vec<GraphEdge> = edges
+        .into_iter()
+        .filter(|edge| edge.games >= min_games)
+        .collect();
+    mark_significant(&mut response_edges, EDGE_FDR);
+
     Ok(Json(GraphResponse {
         period: period.as_str(),
         computed_at,
@@ -559,10 +571,7 @@ async fn graph(
         window_end,
         min_games,
         nodes,
-        edges: edges
-            .into_iter()
-            .filter(|edge| edge.games >= min_games)
-            .collect(),
+        edges: response_edges,
     }))
 }
 
@@ -586,6 +595,7 @@ fn build_graph_edges(
         let expected = clamp_probability(logistic((rating_a - rating_b) / ELO_SCALE));
         let wins = pair.lo_wins.min(pair.games);
         let observed = wins as f64 / pair.games as f64;
+        let z = edge_z(wins, pair.games, expected);
         edges.push(GraphEdge {
             kind: "against",
             a: pair.hero_lo,
@@ -595,6 +605,9 @@ fn build_graph_edges(
             expected,
             lift: shrunk_lift(wins, pair.games, expected, prior),
             confidence: edge_confidence(pair.games, prior),
+            z,
+            p_value: normal_two_sided_p(z),
+            significant: false,
         });
     }
     for row in synergy {
@@ -610,6 +623,7 @@ fn build_graph_edges(
         ));
         let wins = row.wins.min(row.games);
         let observed = wins as f64 / row.games as f64;
+        let z = edge_z(wins, row.games, expected);
         edges.push(GraphEdge {
             kind: "with",
             a: row.hero_lo,
@@ -619,6 +633,9 @@ fn build_graph_edges(
             expected,
             lift: shrunk_lift(wins, row.games, expected, prior),
             confidence: edge_confidence(row.games, prior),
+            z,
+            p_value: normal_two_sided_p(z),
+            significant: false,
         });
     }
     edges.sort_by(|a, b| {
@@ -654,6 +671,54 @@ fn shrunk_lift(wins: u64, games: u64, expected: f64, prior: f64) -> f64 {
 
 fn edge_confidence(games: u64, prior: f64) -> f64 {
     games as f64 / (games as f64 + prior)
+}
+
+fn edge_z(wins: u64, games: u64, expected: f64) -> f64 {
+    if games == 0 {
+        return 0.0;
+    }
+    let expected = clamp_probability(expected);
+    let standard_error = (expected * (1.0 - expected) / games as f64).sqrt();
+    if standard_error <= f64::EPSILON {
+        0.0
+    } else {
+        (wins as f64 / games as f64 - expected) / standard_error
+    }
+}
+
+/// Two-sided normal-approximation p-value using the Abramowitz–Stegun erfc
+/// approximation (max error ~1.5e-7).
+fn normal_two_sided_p(z: f64) -> f64 {
+    let x = z.abs() / std::f64::consts::SQRT_2;
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    let polynomial = (1.061405429 * t - 1.453152027) * t + 1.421413741;
+    let polynomial = polynomial * t - 0.284496736;
+    let polynomial = (polynomial * t + 0.254829592) * t;
+    (polynomial * (-x * x).exp()).clamp(0.0, 1.0)
+}
+
+/// Benjamini–Hochberg step-up procedure at false discovery rate `fdr`.
+fn mark_significant(edges: &mut [GraphEdge], fdr: f64) {
+    for edge in edges.iter_mut() {
+        edge.significant = false;
+    }
+    let count = edges.len();
+    if count == 0 {
+        return;
+    }
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by(|&a, &b| edges[a].p_value.total_cmp(&edges[b].p_value));
+    let mut cutoff = None;
+    for (rank, &index) in order.iter().enumerate() {
+        if edges[index].p_value <= fdr * (rank + 1) as f64 / count as f64 {
+            cutoff = Some(rank);
+        }
+    }
+    if let Some(last) = cutoff {
+        for &index in &order[..=last] {
+            edges[index].significant = true;
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -1431,6 +1496,36 @@ mod tests {
     }
 
     #[test]
+    fn graph_significance_controls_false_discovery_rate() {
+        assert!((normal_two_sided_p(0.0) - 1.0).abs() < 1e-6);
+        assert!((normal_two_sided_p(1.959964) - 0.05).abs() < 1e-4);
+        assert!((normal_two_sided_p(3.0) - 0.0027).abs() < 1e-4);
+
+        let edge = |p_value: f64| GraphEdge {
+            kind: "with",
+            a: 1,
+            b: 2,
+            games: 100,
+            observed: 0.5,
+            expected: 0.5,
+            lift: 0.0,
+            confidence: 0.8,
+            z: 0.0,
+            p_value,
+            significant: false,
+        };
+        let mut edges = vec![edge(0.001), edge(0.01), edge(0.02), edge(0.5)];
+        mark_significant(&mut edges, 0.05);
+        assert_eq!(
+            edges
+                .iter()
+                .map(|edge| edge.significant)
+                .collect::<Vec<_>>(),
+            vec![true, true, true, false]
+        );
+    }
+
+    #[test]
     fn graph_edges_compare_against_rating_expectation() {
         let ratings = HashMap::from([(1u16, 1600.0), (2u16, 1400.0)]);
         let win_rates = HashMap::from([(1u16, 0.6), (2u16, 0.4)]);
@@ -1560,6 +1655,12 @@ mod tests {
         assert!(edges.iter().any(|edge| {
             edge["kind"] == "against" && edge["a"] == 1 && edge["b"] == 6 && edge["games"] == 1
         }));
+        assert!(edges.iter().all(|edge| edge["significant"] == false));
+        assert!(
+            edges
+                .iter()
+                .all(|edge| edge["z"].is_number() && edge["p_value"].is_number())
+        );
     }
 
     #[test]
