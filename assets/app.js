@@ -1721,7 +1721,7 @@ function renderLeaderboard() {
       <td class="num ${rankClass}">${rank}</td>
       <td>
         <div class="hero-cell">
-          ${heroIcon(hero.icon, "", hero.icon_url)}
+          ${heroIcon(hero.icon, "portrait", hero.icon_url, false)}
           <div>
             <div class="hero-name">${esc(heroDisplayName(hero))}</div>
             <div class="hero-sub">${esc(attrLabel(hero.primary_attr))}${hero.roles?.length ? ` · ${esc(roleLabels(hero.roles.slice(0, 2)).join(", "))}` : ""}</div>
