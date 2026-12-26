@@ -354,6 +354,8 @@ async function loadHeroStats(heroId) {
 const GRAPH_WIDTH = 1000;
 const GRAPH_HEIGHT = 680;
 const GRAPH_NODE_RADIUS = 19;
+const GRAPH_MIN_NODE_DISTANCE = 64;
+const GRAPH_CANVAS_MARGIN = 30;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -437,10 +439,44 @@ function ensureGraphPositions(nodes) {
     const angle = index * 2.399963229728653 + 0.7;
     const radius = 40 + Math.sqrt(index + 1) * 35;
     state.graphPositions.set(node.hero_id, {
-      x: clamp(GRAPH_WIDTH / 2 + Math.cos(angle) * radius * 1.12, 34, GRAPH_WIDTH - 34),
-      y: clamp(GRAPH_HEIGHT / 2 + Math.sin(angle) * radius * 0.78, 36, GRAPH_HEIGHT - 36),
+      x: clamp(GRAPH_WIDTH / 2 + Math.cos(angle) * radius * 1.12, GRAPH_CANVAS_MARGIN, GRAPH_WIDTH - GRAPH_CANVAS_MARGIN),
+      y: clamp(GRAPH_HEIGHT / 2 + Math.sin(angle) * radius * 0.78, GRAPH_CANVAS_MARGIN, GRAPH_HEIGHT - GRAPH_CANVAS_MARGIN),
     });
   });
+}
+
+function separateGraphNodes(positions, minDistance) {
+  const maxX = GRAPH_WIDTH - GRAPH_CANVAS_MARGIN;
+  const maxY = GRAPH_HEIGHT - GRAPH_CANVAS_MARGIN;
+  for (let pass = 0; pass < 400; pass += 1) {
+    let moved = false;
+    for (let i = 0; i < positions.length; i += 1) {
+      for (let j = i + 1; j < positions.length; j += 1) {
+        let dx = positions[i].x - positions[j].x;
+        let dy = positions[i].y - positions[j].y;
+        let dist = Math.hypot(dx, dy);
+        if (dist >= minDistance) continue;
+        if (dist < 0.001) {
+          dx = ((i * 37 + j * 17) % 13 - 6) * 0.2 + 0.1;
+          dy = ((i * 29 + j * 11) % 11 - 5) * 0.2 + 0.1;
+          dist = Math.hypot(dx, dy) || 1;
+        }
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const push = (minDistance - dist) * 0.5;
+        positions[i].x += ux * push;
+        positions[i].y += uy * push;
+        positions[j].x -= ux * push;
+        positions[j].y -= uy * push;
+        moved = true;
+      }
+    }
+    if (!moved) return;
+    for (const pos of positions) {
+      pos.x = clamp(pos.x, GRAPH_CANVAS_MARGIN, maxX);
+      pos.y = clamp(pos.y, GRAPH_CANVAS_MARGIN, maxY);
+    }
+  }
 }
 
 function layoutGraph(nodes, edges) {
@@ -477,8 +513,8 @@ function layoutGraph(nodes, edges) {
         dispY[i] += uy * repulsion;
         dispX[j] -= ux * repulsion;
         dispY[j] -= uy * repulsion;
-        if (dist < 52) {
-          const push = (52 - dist) * 0.5;
+        if (dist < GRAPH_MIN_NODE_DISTANCE) {
+          const push = (GRAPH_MIN_NODE_DISTANCE - dist) * 0.5;
           dispX[i] += ux * push;
           dispY[i] += uy * push;
           dispX[j] -= ux * push;
@@ -510,10 +546,11 @@ function layoutGraph(nodes, edges) {
         pos.x += (dispX[i] / length) * step;
         pos.y += (dispY[i] / length) * step;
       }
-      pos.x = clamp(pos.x, 34, width - 34);
-      pos.y = clamp(pos.y, 36, height - 36);
+      pos.x = clamp(pos.x, GRAPH_CANVAS_MARGIN, width - GRAPH_CANVAS_MARGIN);
+      pos.y = clamp(pos.y, GRAPH_CANVAS_MARGIN, height - GRAPH_CANVAS_MARGIN);
     }
   }
+  separateGraphNodes(positions, GRAPH_MIN_NODE_DISTANCE);
   for (const pos of positions) {
     state.graphPositions.set(pos.id, { x: pos.x, y: pos.y });
   }
@@ -731,14 +768,14 @@ function renderGraph() {
     const x2 = (to.x - ux * endPad).toFixed(1);
     const y2 = (to.y - uy * endPad).toFixed(1);
     const strength = edgeStrength(edge);
-    const width = Math.min(5, 0.8 + strength * 2.2).toFixed(2);
+    const width = Math.min(6.5, 1.6 + strength * 3.6).toFixed(2);
     const opacity = Math.min(0.9, 0.25 + (Number(edge.confidence) || 0.5) * 0.65).toFixed(2);
     const color = edge.kind === "with"
       ? (edge.lift >= 0 ? "#4ade80" : "#fb7185")
       : "#38bdf8";
     const marker = edge.kind === "against" ? ` marker-end="url(#graph-arrow)"` : "";
     edgeLines.push(`<line class="graph-edge" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}"${marker} stroke-linecap="round"/>`);
-    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="12"/>`);
+    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="16"/>`);
   });
 
   const defs = [];
@@ -778,7 +815,7 @@ function renderGraph() {
 
   el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="Hero relationship graph">
     <defs>
-      <marker id="graph-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <marker id="graph-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/>
       </marker>
       ${defs.join("")}
