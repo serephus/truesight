@@ -409,6 +409,8 @@ const state = {
   graphFocus: null,
   graphPositions: new Map(),
   graphRequest: 0,
+  graphFetchedAt: 0,
+  graphPeriod: null,
 };
 
 function formatMessage(value, vars = {}) {
@@ -445,6 +447,7 @@ const el = {
   graphTooltip: $("graph-tooltip"),
   graphFocus: $("graph-focus"),
   graphRelationships: $("graph-relationships"),
+  graphRefresh: $("graph-refresh"),
   graphReset: $("graph-reset"),
   statsSummary: $("stats-summary"),
   chartTotalGames: $("chart-total-games"),
@@ -1123,12 +1126,20 @@ function assignGraphSlots(nodes, positions, visibleEdges, significantEdges) {
   }));
 }
 
-async function loadGraph() {
-  const request = ++state.graphRequest;
+const GRAPH_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+
+async function loadGraph({ force = false } = {}) {
   const period = state.period;
+  const hasFreshData = state.graph
+    && state.graphPeriod === period
+    && Date.now() - state.graphFetchedAt < GRAPH_REFRESH_INTERVAL_MS;
+  if (!force && hasFreshData) return;
+  const request = ++state.graphRequest;
   const data = await api(`/api/graph?period=${period}&min_games=100`);
   if (request !== state.graphRequest || state.period !== period) return;
   state.graph = data;
+  state.graphPeriod = period;
+  state.graphFetchedAt = Date.now();
   const nodes = data.nodes || [];
   if (state.graphFocus != null && !nodes.some((node) => node.hero_id === state.graphFocus)) {
     state.graphFocus = null;
@@ -1472,10 +1483,27 @@ function attachGraphEvents(visibleEdges, nodeById) {
     });
   });
 
+  const focusConnection = (heroId) => {
+    const focusId = state.graphFocus;
+    if (focusId == null || focusId === heroId) return null;
+    let best = null;
+    for (const edge of visibleEdges) {
+      const connects = (edge.a === focusId && edge.b === heroId)
+        || (edge.a === heroId && edge.b === focusId);
+      if (!connects) continue;
+      if (!best || edgeStrength(edge) > edgeStrength(best)) best = edge;
+    }
+    return best;
+  };
+
   nodeElements.forEach((nodeEl) => {
     const heroId = Number(nodeEl.dataset.hero);
     const node = nodeById.get(heroId);
     if (!node) return;
+    const tooltipHtml = () => {
+      const connection = focusConnection(heroId);
+      return connection ? edgeTooltipHtml(connection, nodeById) : nodeTooltipHtml(node);
+    };
     const enter = (event) => {
       nodeEl.classList.add("show-label");
       el.graphCanvas.classList.add("node-hovering");
@@ -1485,10 +1513,10 @@ function attachGraphEvents(visibleEdges, nodeById) {
         line.classList.toggle("edge-active", Boolean(incident));
         line.classList.toggle("edge-dim", !incident);
       });
-      placeGraphTooltip(event, nodeTooltipHtml(node));
+      placeGraphTooltip(event, tooltipHtml());
     };
     nodeEl.addEventListener("mouseenter", enter);
-    nodeEl.addEventListener("mousemove", (event) => placeGraphTooltip(event, nodeTooltipHtml(node)));
+    nodeEl.addEventListener("mousemove", (event) => placeGraphTooltip(event, tooltipHtml()));
     nodeEl.addEventListener("mouseleave", () => {
       if (nodeEl.dataset.label !== "1" && !nodeEl.classList.contains("related") && !nodeEl.classList.contains("focused")) {
         nodeEl.classList.remove("show-label");
@@ -1776,6 +1804,9 @@ document.querySelectorAll("#graph-kinds .tab").forEach((tab) => {
     });
     if (state.graph) renderGraph();
   });
+});
+el.graphRefresh.addEventListener("click", () => {
+  loadGraph({ force: true }).catch(showError);
 });
 el.graphReset.addEventListener("click", () => {
   state.graphFocus = null;
