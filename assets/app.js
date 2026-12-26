@@ -483,7 +483,7 @@ function layoutGraph(nodes, edges) {
   if (!nodes.length) return;
   const positions = nodes.map((node) => {
     const pos = state.graphPositions.get(node.hero_id) || { x: GRAPH_WIDTH / 2, y: GRAPH_HEIGHT / 2 };
-    return { id: node.hero_id, x: pos.x, y: pos.y };
+    return { id: node.hero_id, x: pos.x, y: pos.y, pickRate: Number(node.pick_rate || 0) };
   });
   const indexById = new Map(positions.map((pos, index) => [pos.id, index]));
   const edgePairs = edges
@@ -550,6 +550,28 @@ function layoutGraph(nodes, edges) {
       pos.y = clamp(pos.y, GRAPH_CANVAS_MARGIN, height - GRAPH_CANVAS_MARGIN);
     }
   }
+
+  // Keep the packed layout but assign the smallest radii to the most-picked heroes.
+  const centerX = width / 2;
+  const centerY = height / 2;
+  const radii = positions
+    .map((pos) => Math.hypot(pos.x - centerX, pos.y - centerY))
+    .sort((a, b) => a - b);
+  const angles = new Map(positions.map((pos) => {
+    const dx = pos.x - centerX;
+    const dy = pos.y - centerY;
+    const angle = Math.hypot(dx, dy) > 0.01
+      ? Math.atan2(dy, dx)
+      : (pos.id * 2.399963229728653) % (2 * Math.PI);
+    return [pos.id, angle];
+  }));
+  const byPickRate = positions.slice().sort((a, b) => b.pickRate - a.pickRate || a.id - b.id);
+  byPickRate.forEach((pos, index) => {
+    const radius = radii[index];
+    const angle = angles.get(pos.id);
+    pos.x = clamp(centerX + Math.cos(angle) * radius, GRAPH_CANVAS_MARGIN, width - GRAPH_CANVAS_MARGIN);
+    pos.y = clamp(centerY + Math.sin(angle) * radius, GRAPH_CANVAS_MARGIN, height - GRAPH_CANVAS_MARGIN);
+  });
   separateGraphNodes(positions, GRAPH_MIN_NODE_DISTANCE);
   for (const pos of positions) {
     state.graphPositions.set(pos.id, { x: pos.x, y: pos.y });
