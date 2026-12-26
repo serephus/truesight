@@ -768,6 +768,10 @@ function renderGraph() {
 
   const edgeLines = [];
   const hitLines = [];
+  const visibleStrengths = visibleEdges.map(edgeStrength);
+  const minStrength = visibleStrengths.length ? Math.min(...visibleStrengths) : 0;
+  const maxStrength = visibleStrengths.length ? Math.max(...visibleStrengths) : 0;
+  const strengthSpread = maxStrength - minStrength;
   visibleEdges.forEach((edge, index) => {
     const posA = state.graphPositions.get(edge.a);
     const posB = state.graphPositions.get(edge.b);
@@ -790,14 +794,19 @@ function renderGraph() {
     const x2 = (to.x - ux * endPad).toFixed(1);
     const y2 = (to.y - uy * endPad).toFixed(1);
     const strength = edgeStrength(edge);
-    const width = Math.min(6.5, 1.6 + strength * 3.6).toFixed(2);
-    const opacity = Math.min(0.9, 0.25 + (Number(edge.confidence) || 0.5) * 0.65).toFixed(2);
+    const normalized = strengthSpread > 1e-9
+      ? clamp((strength - minStrength) / strengthSpread, 0, 1)
+      : 0.5;
+    const widthScale = Math.sqrt(normalized);
+    const width = 1.4 + 6.2 * widthScale;
+    const confidence = Number(edge.confidence) || 0.5;
+    const opacity = Math.min(0.95, 0.22 + (confidence * 0.45) + (widthScale * 0.3)).toFixed(2);
     const color = edge.kind === "with"
       ? (edge.lift >= 0 ? "#4ade80" : "#fb7185")
       : "#38bdf8";
     const marker = edge.kind === "against" ? ` marker-end="url(#graph-arrow)"` : "";
-    edgeLines.push(`<line class="graph-edge" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}"${marker} stroke-linecap="round"/>`);
-    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="16"/>`);
+    edgeLines.push(`<line class="graph-edge" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width.toFixed(2)}" stroke-opacity="${opacity}"${marker} stroke-linecap="round"/>`);
+    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="${Math.max(16, width + 10).toFixed(1)}"/>`);
   });
 
   const defs = [];

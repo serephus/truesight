@@ -388,6 +388,13 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; 
   border: 2px solid var(--accent-2);
   border-left-color: transparent;
 }
+.legend-width {
+  display: inline-block;
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(143, 163, 184, .45), var(--accent));
+}
 .graph-focus { margin-bottom: 12px; }
 .graph-focus-card {
   display: flex;
