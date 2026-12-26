@@ -13,6 +13,9 @@ Live instance: <https://truesight.sereph.us>
   Bradley–Terry model fitted to cross-team hero matchups. Each hero gets a
   rating, a trend versus the previous snapshot, and a win/loss breakdown
   against other heroes.
+- **Hero relationships** — a force-directed graph of hero strength, pick rate,
+  same-team synergy, and cross-team matchup advantages. Node rings show rating,
+  arcs show pick rate, and edges show performance above or below expectation.
 - **Game stats** — daily and monthly views of total games, average ranked
   match length, game-mode share, and hero pick/win rates over time.
 - **Self-contained service** — one Rust binary collects matches, stores
@@ -92,13 +95,22 @@ P(hero_a beats hero_b) = sigmoid(r_a - r_b + gamma * radiant_side)
 
 Ratings are computed from hourly matchup aggregates, not raw match payloads.
 The hero detail view shows raw matchup counts and who a hero beats or loses to.
+The same hourly aggregation also records same-team hero pairs for the
+relationship graph's synergy edges.
 
 ## Web UI and API
 
-The UI is embedded in the binary and has two tabs:
+The UI is embedded in the binary and has three tabs:
 
 - **Hero strength** — day/week/month leaderboard with search, rating history,
   and a hero detail modal.
+- **Hero relationships** — day/week/month relationship graph. Click a hero to
+  focus its strongest good and bad synergy and matchup edges; the relationship
+  panel lists its best and worst partners and counters. Only edges with at
+  least 100 games are considered, and only statistically significant edges are
+  drawn: a two-sided binomial z-test against expected win rate, guarded by
+  Benjamini–Hochberg at a 5% false discovery rate. The layout pulls connected
+  heroes together while keeping higher-pick-rate heroes closer to the center.
 - **Game stats** — day or month view of games, duration, mode share, and hero
   pick/win rates. In-progress buckets are excluded so charts only show complete
   hours or days.
@@ -110,6 +122,7 @@ JSON endpoints:
 | `GET /api/health` | Uptime, checkpoint, stored match count, last snapshot times |
 | `GET /api/heroes?period=day\|week\|month` | Latest hero leaderboard |
 | `GET /api/heroes/{hero_id}?period=…&min_games=20` | Hero detail, history, matchups |
+| `GET /api/graph?period=day\|week\|month&min_games=100` | Hero relationship graph: nodes with rating/pick rate, synergy and matchup edges with observed vs expected win rates and BH-FDR significance flags |
 | `GET /api/stats?period=day\|month` | Game stats: totals, duration, modes, heroes |
 | `GET /api/stats/heroes/{hero_id}?period=day\|month` | Pick/win-rate series for one hero |
 
@@ -217,8 +230,13 @@ systemd hardening.
 
 - **No history backfill by default.** A fresh database starts from the newest
   public match; ratings become useful as games accumulate.
-- **Average hero effect only.** The model does not yet account for same-team
-  synergy or player skill. Displayed standard errors are approximate.
+- **Average hero effect only.** The rating model still fits average hero
+  effects and does not feed same-team synergy or player skill back into
+  ratings. The relationship graph shows synergy separately, shrunk toward
+  expected win rates. Displayed standard errors are approximate.
+- **Synergy history starts at first collection.** Same-team pairs are only
+  aggregated from the moment this version runs; older matches are not
+  backfilled from existing cross-team aggregates.
 - **Patch boundaries are hourly.** `TRUESIGHT_PATCH_START` is applied at hourly
   aggregate granularity.
 - **No schema migrations yet.** The redb schema is created automatically, but

@@ -1,6 +1,6 @@
 use crate::model::{
     CollectorState, CollectorStats, HeroRow, HeroStatCounts, HistoryRecord, HourlyGameStats,
-    MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord,
+    MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord, SynergyCounts,
 };
 use redb::{TypeName, Value};
 
@@ -141,6 +141,48 @@ impl Value for HeroStatCounts {
 
     fn type_name() -> TypeName {
         TypeName::new("truesight::HeroStatCounts")
+    }
+}
+
+impl Value for SynergyCounts {
+    type SelfType<'a>
+        = SynergyCounts
+    where
+        Self: 'a;
+    type AsBytes<'a>
+        = Vec<u8>
+    where
+        Self: 'a;
+
+    fn fixed_width() -> Option<usize> {
+        Some(16)
+    }
+
+    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+    where
+        Self: 'a,
+    {
+        let mut decoder = Decoder::new(data);
+        let counts = SynergyCounts {
+            games: decoder.u64(),
+            wins: decoder.u64(),
+        };
+        decoder.finish();
+        counts
+    }
+
+    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+    where
+        Self: 'b,
+    {
+        let mut encoder = Encoder::new();
+        encoder.u64(value.games);
+        encoder.u64(value.wins);
+        encoder.finish()
+    }
+
+    fn type_name() -> TypeName {
+        TypeName::new("truesight::SynergyCounts")
     }
 }
 

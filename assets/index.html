@@ -19,6 +19,7 @@
 
   <nav class="view-tabs" id="views" aria-label="Views">
     <button class="view-tab active" type="button" data-view="strength">Hero strength</button>
+    <button class="view-tab" type="button" data-view="graph">Hero relationships</button>
     <button class="view-tab" type="button" data-view="stats">Game stats</button>
   </nav>
 
@@ -53,6 +54,38 @@
           </thead>
           <tbody id="hero-rows"></tbody>
         </table>
+      </div>
+    </section>
+
+    <section id="view-graph" class="view" hidden>
+      <h1 class="page-title">Hero relationships</h1>
+      <div class="summary" id="graph-summary"></div>
+      <div class="graph-card">
+        <div class="graph-controls">
+          <span class="toolbar-label">Edges</span>
+          <div class="tabs" id="graph-kinds">
+            <button class="tab active" type="button" data-kind="both">Both</button>
+            <button class="tab" type="button" data-kind="with">Synergy</button>
+            <button class="tab" type="button" data-kind="against">Matchups</button>
+          </div>
+          <button id="graph-reset" class="graph-reset" type="button" hidden>Clear focus</button>
+          <div class="graph-legend">
+            <span class="legend-item"><i class="legend-ring"></i>Ring: rating</span>
+            <span class="legend-item"><i class="legend-arc"></i>Arc: pick rate</span>
+            <span class="legend-item"><i style="background:#4ade80"></i>Plays well with</span>
+            <span class="legend-item"><i style="background:#fb7185"></i>Plays badly with</span>
+            <span class="legend-item"><i style="background:#38bdf8"></i>Matchup (arrow favors source)</span>
+            <span class="legend-item"><i class="legend-width"></i>Thicker: stronger relationship</span>
+          </div>
+        </div>
+        <div id="graph-focus" class="graph-focus" hidden></div>
+        <div class="graph-canvas-wrap">
+          <div id="graph-canvas" class="graph-canvas">
+            <p class="muted chart-empty">Loading relationship graph…</p>
+          </div>
+          <div id="graph-tooltip" class="graph-tooltip" hidden></div>
+        </div>
+        <div id="graph-relationships" class="graph-relationships" hidden></div>
       </div>
     </section>
 

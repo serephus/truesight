@@ -230,12 +230,33 @@ impl HeroStatCounts {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SynergyCounts {
+    pub games: u64,
+    pub wins: u64,
+}
+
+impl SynergyCounts {
+    pub fn add(&mut self, other: Self) {
+        self.games = self.games.saturating_add(other.games);
+        self.wins = self.wins.saturating_add(other.wins);
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct MatchupRow {
     pub hour: u32,
     pub hero_lo: u16,
     pub hero_hi: u16,
     pub counts: MatchupCounts,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SynergyRow {
+    pub hour: u32,
+    pub hero_lo: u16,
+    pub hero_hi: u16,
+    pub counts: SynergyCounts,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -271,6 +292,7 @@ impl HourlyGameStats {
 #[derive(Default)]
 pub struct Accumulator {
     matchups: HashMap<(u32, u16, u16), MatchupCounts>,
+    synergy: HashMap<(u32, u16, u16), SynergyCounts>,
     heroes: HashMap<(u32, u16), HeroStatCounts>,
     hourly_stats: HashMap<u32, HourlyGameStats>,
     game_modes: HashMap<(u32, u8, u8), u64>,
@@ -280,6 +302,7 @@ pub struct Accumulator {
 
 pub struct AccumulatedRows {
     pub matchups: Vec<MatchupRow>,
+    pub synergy: Vec<SynergyRow>,
     pub hero_rows: Vec<HeroStatRow>,
     pub hourly_stats: Vec<(u32, HourlyGameStats)>,
     pub game_modes: Vec<(u32, u8, u8, u64)>,
@@ -346,6 +369,26 @@ impl Accumulator {
             }
         }
 
+        for (team, won) in [
+            (radiant.as_slice(), game.radiant_win),
+            (dire.as_slice(), !game.radiant_win),
+        ] {
+            for (index, &hero_a) in team.iter().enumerate() {
+                for &hero_b in &team[index + 1..] {
+                    if hero_a == hero_b {
+                        continue;
+                    }
+                    let lo = hero_a.min(hero_b);
+                    let hi = hero_a.max(hero_b);
+                    let entry = self.synergy.entry((hour, lo, hi)).or_default();
+                    entry.games += 1;
+                    if won {
+                        entry.wins += 1;
+                    }
+                }
+            }
+        }
+
         for (hero, is_radiant) in radiant
             .iter()
             .map(|h| (*h, true))
@@ -372,6 +415,18 @@ impl Accumulator {
             })
             .collect();
         matchups.sort_by_key(|r| (r.hour, r.hero_lo, r.hero_hi));
+
+        let mut synergy: Vec<SynergyRow> = self
+            .synergy
+            .into_iter()
+            .map(|((hour, hero_lo, hero_hi), counts)| SynergyRow {
+                hour,
+                hero_lo,
+                hero_hi,
+                counts,
+            })
+            .collect();
+        synergy.sort_by_key(|r| (r.hour, r.hero_lo, r.hero_hi));
 
         let mut hero_rows: Vec<HeroStatRow> = self
             .heroes
@@ -407,6 +462,7 @@ impl Accumulator {
 
         AccumulatedRows {
             matchups,
+            synergy,
             hero_rows,
             hourly_stats,
             game_modes,
@@ -566,13 +622,27 @@ mod tests {
         let mut acc = Accumulator::default();
         acc.add(&game);
         assert_eq!(acc.matches, 1);
-        let (matchups, heroes) = {
+        let (matchups, synergy, heroes) = {
             let rows = acc.into_rows();
-            (rows.matchups, rows.hero_rows)
+            (rows.matchups, rows.synergy, rows.hero_rows)
         };
         assert_eq!(matchups.len(), 25);
+        assert_eq!(synergy.len(), 20);
         assert_eq!(heroes.len(), 10);
         assert!(matchups.iter().all(|m| m.counts.games == 1));
+        assert!(synergy.iter().all(|s| s.counts.games == 1));
+        // Hero 1 and 2 are radiant teammates and won together.
+        let radiant_pair = synergy
+            .iter()
+            .find(|s| s.hero_lo == 1 && s.hero_hi == 2)
+            .unwrap();
+        assert_eq!(radiant_pair.counts.wins, 1);
+        // Hero 6 and 7 are dire teammates and lost together.
+        let dire_pair = synergy
+            .iter()
+            .find(|s| s.hero_lo == 6 && s.hero_hi == 7)
+            .unwrap();
+        assert_eq!(dire_pair.counts.wins, 0);
         // Hero 1 is radiant and won all five cross-team pairs.
         let hero1 = matchups
             .iter()
