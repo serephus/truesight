@@ -1,6 +1,7 @@
 use crate::model::{
     CollectorState, CollectorStats, HeadSample, HeroRow, HeroStatCounts, HeroStatRow, HistoryPoint,
     HistoryRecord, HourlyGameStats, Match, MatchupCounts, MatchupRow, SnapshotRecord,
+    SynergyCounts, SynergyRow,
 };
 use crate::period::RatingPeriod;
 use anyhow::{Context, Result};
@@ -16,6 +17,8 @@ const HEAD_SAMPLES_TABLE: TableDefinition<u64, u64> = TableDefinition::new("head
 const HEROES_TABLE: TableDefinition<u16, HeroRow> = TableDefinition::new("heroes");
 const MATCHUPS_TABLE: TableDefinition<(u32, u16, u16), MatchupCounts> =
     TableDefinition::new("hero_matchups_hourly");
+const SYNERGY_TABLE: TableDefinition<(u32, u16, u16), SynergyCounts> =
+    TableDefinition::new("hero_synergy_hourly");
 const HERO_STATS_TABLE: TableDefinition<(u32, u16), HeroStatCounts> =
     TableDefinition::new("hero_stats_hourly");
 const GAME_STATS_TABLE: TableDefinition<u32, HourlyGameStats> =
@@ -50,6 +53,14 @@ pub struct PairTotal {
     pub hero_hi: u16,
     pub games: u64,
     pub lo_wins: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SynergyTotal {
+    pub hero_lo: u16,
+    pub hero_hi: u16,
+    pub games: u64,
+    pub wins: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -96,6 +107,7 @@ impl Store {
             write.open_table(HEAD_SAMPLES_TABLE)?;
             write.open_table(HEROES_TABLE)?;
             write.open_table(MATCHUPS_TABLE)?;
+            write.open_table(SYNERGY_TABLE)?;
             write.open_table(HERO_STATS_TABLE)?;
             write.open_table(GAME_STATS_TABLE)?;
             write.open_table(GAME_MODES_TABLE)?;
@@ -208,6 +220,12 @@ impl Store {
                 let mut table = write.open_table(MATCHUPS_TABLE)?;
                 for row in &rows.matchups {
                     upsert_matchup(&mut table, row)?;
+                }
+            }
+            {
+                let mut table = write.open_table(SYNERGY_TABLE)?;
+                for row in &rows.synergy {
+                    upsert_synergy(&mut table, row)?;
                 }
             }
             {
@@ -399,6 +417,11 @@ impl Store {
             matchups.retain_in(..(cutoff_hour, u16::MIN, u16::MIN), |_, _| false)?;
             removed = removed.saturating_add(before.saturating_sub(matchups.len()?));
 
+            let mut synergy = write.open_table(SYNERGY_TABLE)?;
+            let before = synergy.len()?;
+            synergy.retain_in(..(cutoff_hour, u16::MIN, u16::MIN), |_, _| false)?;
+            removed = removed.saturating_add(before.saturating_sub(synergy.len()?));
+
             let mut hero_stats = write.open_table(HERO_STATS_TABLE)?;
             let before = hero_stats.len()?;
             hero_stats.retain_in(..(cutoff_hour, u16::MIN), |_, _| false)?;
@@ -475,6 +498,36 @@ impl Store {
                 lo_wins: row.lo_wins.round() as u64,
             })
             .collect())
+    }
+
+    pub fn synergy_totals(&self, since_hour: u32, end_hour: u32) -> Result<Vec<SynergyTotal>> {
+        if since_hour > end_hour {
+            return Ok(Vec::new());
+        }
+        let read = self.db.begin_read()?;
+        let table = read.open_table(SYNERGY_TABLE)?;
+        let start = (since_hour, u16::MIN, u16::MIN);
+        let end = (end_hour, u16::MAX, u16::MAX);
+        let mut totals: HashMap<(u16, u16), (u64, u64)> = HashMap::new();
+        for entry in table.range(start..=end)? {
+            let (key, value) = entry?;
+            let (_, hero_lo, hero_hi) = key.value();
+            let counts = value.value();
+            let aggregate = totals.entry((hero_lo, hero_hi)).or_default();
+            aggregate.0 = aggregate.0.saturating_add(counts.games);
+            aggregate.1 = aggregate.1.saturating_add(counts.wins);
+        }
+        let mut rows: Vec<SynergyTotal> = totals
+            .into_iter()
+            .map(|((hero_lo, hero_hi), (games, wins))| SynergyTotal {
+                hero_lo,
+                hero_hi,
+                games,
+                wins,
+            })
+            .collect();
+        rows.sort_by_key(|row| (row.hero_lo, row.hero_hi));
+        Ok(rows)
     }
 
     pub fn game_stats_range(
@@ -584,6 +637,23 @@ fn upsert_matchup(
     Ok(())
 }
 
+fn upsert_synergy(
+    table: &mut redb::Table<(u32, u16, u16), SynergyCounts>,
+    row: &SynergyRow,
+) -> Result<()> {
+    let key = (row.hour, row.hero_lo, row.hero_hi);
+    let existing = table.get(key)?.map(|guard| guard.value());
+    let counts = match existing {
+        Some(mut counts) => {
+            counts.add(row.counts);
+            counts
+        }
+        None => row.counts,
+    };
+    table.insert(key, counts)?;
+    Ok(())
+}
+
 fn upsert_hero_stat(
     table: &mut redb::Table<(u32, u16), HeroStatCounts>,
     row: &HeroStatRow,
@@ -660,6 +730,19 @@ mod tests {
         let pairs = store.weighted_pairs(hour, hour, |_| 1.0).unwrap();
         assert_eq!(pairs.len(), 25);
         assert!(pairs.iter().all(|p| p.games == 2.0));
+        let synergy = store.synergy_totals(hour, hour).unwrap();
+        assert_eq!(synergy.len(), 20);
+        assert!(synergy.iter().all(|s| s.games == 2));
+        let radiant_pair = synergy
+            .iter()
+            .find(|s| s.hero_lo == 1 && s.hero_hi == 2)
+            .unwrap();
+        assert_eq!(radiant_pair.wins, 2);
+        let dire_pair = synergy
+            .iter()
+            .find(|s| s.hero_lo == 6 && s.hero_hi == 7)
+            .unwrap();
+        assert_eq!(dire_pair.wins, 0);
         let heroes = store.hero_totals(hour, hour).unwrap();
         assert_eq!(heroes.len(), 10);
         let hero1 = heroes.iter().find(|h| h.hero_id == 1).unwrap();
@@ -825,13 +908,14 @@ mod tests {
         assert_eq!(store.prune_aggregates(20_000).unwrap(), 0);
         assert_eq!(store.weighted_pairs(hour, hour, |_| 1.0).unwrap().len(), 25);
 
-        assert_eq!(store.prune_aggregates(1).unwrap(), 47);
+        assert_eq!(store.prune_aggregates(1).unwrap(), 67);
         assert!(
             store
                 .weighted_pairs(hour, hour, |_| 1.0)
                 .unwrap()
                 .is_empty()
         );
+        assert!(store.synergy_totals(hour, hour).unwrap().is_empty());
         assert!(store.hero_totals(hour, hour).unwrap().is_empty());
     }
 }

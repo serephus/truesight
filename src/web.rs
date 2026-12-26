@@ -1,7 +1,8 @@
 use crate::hero_data;
 use crate::model::{HistoryPoint, HourlyGameStats, ModelRecord, RatingRecord, SnapshotRecord};
 use crate::period::RatingPeriod;
-use crate::storage::{PairTotal, Store};
+use crate::rating::ELO_SCALE;
+use crate::storage::{PairTotal, Store, SynergyTotal};
 use anyhow::Result;
 use axum::{
     Json, Router,
@@ -37,6 +38,7 @@ const APP_JS: &str = include_str!("../assets/app.js");
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 const PAIR_CACHE_TTL: Duration = Duration::from_secs(60);
 const HERO_META_CACHE_TTL: Duration = Duration::from_secs(300);
+const EDGE_PRIOR_GAMES: f64 = 20.0;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 const MODE_SERIES_LIMIT: usize = 5;
@@ -48,6 +50,7 @@ pub struct AppState {
     pub store: Store,
     pub started_at: u32,
     cache: Arc<RwLock<HashMap<RatingPeriod, CachedPairs>>>,
+    graph_cache: Arc<RwLock<HashMap<RatingPeriod, CachedGraph>>>,
     meta_cache: Arc<RwLock<Option<CachedHeroMeta>>>,
 }
 
@@ -56,6 +59,14 @@ struct CachedPairs {
     window_start: u32,
     window_end: u32,
     pairs: Vec<PairTotal>,
+}
+
+struct CachedGraph {
+    at: Instant,
+    window_start: u32,
+    window_end: u32,
+    nodes: Vec<GraphNode>,
+    edges: Vec<GraphEdge>,
 }
 
 struct CachedHeroMeta {
@@ -69,6 +80,7 @@ impl AppState {
             store,
             started_at: now(),
             cache: Arc::new(RwLock::new(HashMap::new())),
+            graph_cache: Arc::new(RwLock::new(HashMap::new())),
             meta_cache: Arc::new(RwLock::new(None)),
         }
     }
@@ -102,6 +114,7 @@ pub fn router(state: AppState) -> Router {
         .route("/static/style.css", get(style_css))
         .route("/api/health", get(health))
         .route("/api/heroes", get(heroes))
+        .route("/api/graph", get(graph))
         .route("/api/stats", get(game_stats))
         .route("/api/stats/heroes/{hero_id}", get(stats_hero))
         .route("/api/heroes/{hero_id}", get(hero_detail))
@@ -218,6 +231,12 @@ struct PeriodQuery {
 
 #[derive(Deserialize)]
 struct HeroQuery {
+    period: Option<String>,
+    min_games: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct GraphQuery {
     period: Option<String>,
     min_games: Option<u64>,
 }
@@ -367,6 +386,274 @@ async fn heroes(
         radiant_advantage: model.radiant_advantage,
         heroes,
     }))
+}
+
+#[derive(Serialize, Clone)]
+struct GraphNode {
+    hero_id: u16,
+    name: String,
+    localized_name: String,
+    icon: String,
+    icon_url: String,
+    primary_attr: String,
+    attack_type: String,
+    roles: Vec<String>,
+    rating: f64,
+    rating_se: f64,
+    delta: f64,
+    rank: u16,
+    games: u64,
+    wins: u64,
+    win_rate: f64,
+    pick_rate: f64,
+}
+
+#[derive(Serialize, Clone)]
+struct GraphEdge {
+    kind: &'static str,
+    a: u16,
+    b: u16,
+    games: u64,
+    observed: f64,
+    expected: f64,
+    lift: f64,
+    confidence: f64,
+}
+
+#[derive(Serialize)]
+struct GraphResponse {
+    period: &'static str,
+    computed_at: u32,
+    window_start: u32,
+    window_end: u32,
+    min_games: u64,
+    nodes: Vec<GraphNode>,
+    edges: Vec<GraphEdge>,
+}
+
+async fn graph(
+    State(state): State<AppState>,
+    Query(query): Query<GraphQuery>,
+) -> Result<Json<GraphResponse>, ApiError> {
+    let period = parse_period(query.period.as_deref())?;
+    let min_games = query.min_games.unwrap_or(20).max(1);
+    let Some(snapshot) = load_snapshot(&state, period)? else {
+        return Ok(Json(GraphResponse {
+            period: period.as_str(),
+            computed_at: 0,
+            window_start: 0,
+            window_end: 0,
+            min_games,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        }));
+    };
+    let model = snapshot.model;
+    let computed_at = model.computed_at;
+    let window_start = model.window_start;
+    let window_end = effective_window_end(&model);
+
+    if let Some(cached) = state.graph_cache.read().await.get(&period)
+        && cached.at.elapsed() < PAIR_CACHE_TTL
+        && cached.window_start == window_start
+        && cached.window_end == window_end
+    {
+        return Ok(Json(GraphResponse {
+            period: period.as_str(),
+            computed_at,
+            window_start,
+            window_end,
+            min_games,
+            nodes: cached.nodes.clone(),
+            edges: cached
+                .edges
+                .iter()
+                .filter(|edge| edge.games >= min_games)
+                .cloned()
+                .collect(),
+        }));
+    }
+
+    let meta = hero_meta(&state).await;
+    let since_hour = window_start / 3600 * 3600;
+    let end_hour = window_end / 3600 * 3600;
+    let hero_rows = state
+        .store
+        .ranked_hero_stats_range(since_hour, end_hour)
+        .map_err(ApiError::internal)?;
+    let mut pick_counts: HashMap<u16, u64> = HashMap::new();
+    let mut total_picks = 0u64;
+    for (_, hero_id, counts) in hero_rows {
+        let entry = pick_counts.entry(hero_id).or_default();
+        *entry = entry.saturating_add(counts.games);
+        total_picks = total_picks.saturating_add(counts.games);
+    }
+
+    let pairs = pair_rows(&state, period, window_start, window_end).await?;
+    let synergy = state
+        .store
+        .synergy_totals(since_hour, end_hour)
+        .map_err(ApiError::internal)?;
+
+    let ratings: HashMap<u16, f64> = snapshot
+        .ratings
+        .iter()
+        .map(|row| (row.hero_id, row.rating))
+        .collect();
+    let win_rates: HashMap<u16, f64> = snapshot
+        .ratings
+        .iter()
+        .map(|row| (row.hero_id, row.win_rate))
+        .collect();
+    let nodes: Vec<GraphNode> = snapshot
+        .ratings
+        .iter()
+        .map(|row| {
+            let hero = meta.get(&row.hero_id);
+            let icon = hero.map(|m| m.icon.clone()).unwrap_or_default();
+            let localized_name = hero
+                .map(|m| m.localized_name.clone())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| format!("#{}", row.hero_id));
+            GraphNode {
+                hero_id: row.hero_id,
+                name: hero.map(|m| m.name.clone()).unwrap_or_default(),
+                localized_name,
+                icon_url: icon_url(&icon),
+                icon,
+                primary_attr: hero.map(|m| m.primary_attr.clone()).unwrap_or_default(),
+                attack_type: hero.map(|m| m.attack_type.clone()).unwrap_or_default(),
+                roles: hero.map(|m| m.roles.clone()).unwrap_or_default(),
+                rating: row.rating,
+                rating_se: row.rating_se,
+                delta: row.delta,
+                rank: row.rank,
+                games: row.games,
+                wins: row.wins,
+                win_rate: row.win_rate,
+                pick_rate: if total_picks > 0 {
+                    pick_counts.get(&row.hero_id).copied().unwrap_or(0) as f64 / total_picks as f64
+                } else {
+                    0.0
+                },
+            }
+        })
+        .collect();
+    let edges = build_graph_edges(&ratings, &win_rates, &pairs, &synergy, EDGE_PRIOR_GAMES);
+
+    state.graph_cache.write().await.insert(
+        period,
+        CachedGraph {
+            at: Instant::now(),
+            window_start,
+            window_end,
+            nodes: nodes.clone(),
+            edges: edges.clone(),
+        },
+    );
+
+    Ok(Json(GraphResponse {
+        period: period.as_str(),
+        computed_at,
+        window_start,
+        window_end,
+        min_games,
+        nodes,
+        edges: edges
+            .into_iter()
+            .filter(|edge| edge.games >= min_games)
+            .collect(),
+    }))
+}
+
+fn build_graph_edges(
+    ratings: &HashMap<u16, f64>,
+    win_rates: &HashMap<u16, f64>,
+    pairs: &[PairTotal],
+    synergy: &[SynergyTotal],
+    prior: f64,
+) -> Vec<GraphEdge> {
+    let mut edges = Vec::new();
+    for pair in pairs {
+        let (Some(&rating_a), Some(&rating_b)) =
+            (ratings.get(&pair.hero_lo), ratings.get(&pair.hero_hi))
+        else {
+            continue;
+        };
+        if pair.games == 0 {
+            continue;
+        }
+        let expected = clamp_probability(logistic((rating_a - rating_b) / ELO_SCALE));
+        let wins = pair.lo_wins.min(pair.games);
+        let observed = wins as f64 / pair.games as f64;
+        edges.push(GraphEdge {
+            kind: "against",
+            a: pair.hero_lo,
+            b: pair.hero_hi,
+            games: pair.games,
+            observed,
+            expected,
+            lift: shrunk_lift(wins, pair.games, expected, prior),
+            confidence: edge_confidence(pair.games, prior),
+        });
+    }
+    for row in synergy {
+        let (Some(&wr_a), Some(&wr_b)) = (win_rates.get(&row.hero_lo), win_rates.get(&row.hero_hi))
+        else {
+            continue;
+        };
+        if row.games == 0 {
+            continue;
+        }
+        let expected = clamp_probability(logistic(
+            (logit(clamp_probability(wr_a)) + logit(clamp_probability(wr_b))) / 2.0,
+        ));
+        let wins = row.wins.min(row.games);
+        let observed = wins as f64 / row.games as f64;
+        edges.push(GraphEdge {
+            kind: "with",
+            a: row.hero_lo,
+            b: row.hero_hi,
+            games: row.games,
+            observed,
+            expected,
+            lift: shrunk_lift(wins, row.games, expected, prior),
+            confidence: edge_confidence(row.games, prior),
+        });
+    }
+    edges.sort_by(|a, b| {
+        a.kind
+            .cmp(b.kind)
+            .then_with(|| a.a.cmp(&b.a))
+            .then_with(|| a.b.cmp(&b.b))
+    });
+    edges
+}
+
+fn logistic(value: f64) -> f64 {
+    1.0 / (1.0 + (-value).exp())
+}
+
+fn logit(probability: f64) -> f64 {
+    let probability = clamp_probability(probability);
+    (probability / (1.0 - probability)).ln()
+}
+
+fn clamp_probability(probability: f64) -> f64 {
+    probability.clamp(0.01, 0.99)
+}
+
+fn shrunk_lift(wins: u64, games: u64, expected: f64, prior: f64) -> f64 {
+    if games == 0 {
+        return 0.0;
+    }
+    let expected = clamp_probability(expected);
+    let posterior = (wins as f64 + prior * expected) / (games as f64 + prior);
+    logit(posterior) - logit(expected)
+}
+
+fn edge_confidence(games: u64, prior: f64) -> f64 {
+    games as f64 / (games as f64 + prior)
 }
 
 #[derive(Serialize)]
@@ -1130,6 +1417,149 @@ mod tests {
                 .iter()
                 .all(|start| start + month.interval_secs <= month.window_end)
         );
+    }
+
+    #[test]
+    fn graph_edge_lift_is_shrunk_and_signed() {
+        assert!(shrunk_lift(50, 100, 0.5, 20.0).abs() < 1e-12);
+        assert!(shrunk_lift(60, 100, 0.5, 20.0) > 0.0);
+        assert!(shrunk_lift(40, 100, 0.5, 20.0) < 0.0);
+        let small = shrunk_lift(6, 10, 0.5, 20.0);
+        let large = shrunk_lift(600, 1000, 0.5, 20.0);
+        assert!(large > small);
+        assert!((edge_confidence(80, 20.0) - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn graph_edges_compare_against_rating_expectation() {
+        let ratings = HashMap::from([(1u16, 1600.0), (2u16, 1400.0)]);
+        let win_rates = HashMap::from([(1u16, 0.6), (2u16, 0.4)]);
+        let pairs = vec![
+            PairTotal {
+                hero_lo: 1,
+                hero_hi: 2,
+                games: 100,
+                lo_wins: 65,
+            },
+            PairTotal {
+                hero_lo: 2,
+                hero_hi: 3,
+                games: 100,
+                lo_wins: 50,
+            },
+        ];
+        let synergy = vec![SynergyTotal {
+            hero_lo: 1,
+            hero_hi: 2,
+            games: 100,
+            wins: 60,
+        }];
+        let edges = build_graph_edges(&ratings, &win_rates, &pairs, &synergy, 20.0);
+        assert_eq!(edges.len(), 2);
+        let against = edges.iter().find(|e| e.kind == "against").unwrap();
+        assert_eq!((against.a, against.b), (1, 2));
+        assert!(against.expected > 0.7);
+        assert!(against.lift < 0.0);
+        let with = edges.iter().find(|e| e.kind == "with").unwrap();
+        assert_eq!((with.a, with.b), (1, 2));
+        assert!((with.expected - 0.5).abs() < 1e-9);
+        assert!(with.lift > 0.0);
+    }
+
+    #[tokio::test]
+    async fn graph_endpoint_returns_nodes_and_relationship_edges() {
+        use tower::ServiceExt;
+
+        let store = Store::in_memory().unwrap();
+        let mut players = Vec::new();
+        for slot in 0..5u8 {
+            players.push(serde_json::json!({
+                "player_slot": slot,
+                "hero_id": slot + 1,
+                "leaver_status": 0,
+            }));
+        }
+        for slot in 0..5u8 {
+            players.push(serde_json::json!({
+                "player_slot": 128 + slot,
+                "hero_id": slot + 6,
+                "leaver_status": 0,
+            }));
+        }
+        let value = serde_json::json!({
+            "match_id": 1,
+            "match_seq_num": 2,
+            "start_time": 1_700_000_000u32,
+            "duration": 2400,
+            "lobby_type": 7,
+            "game_mode": 22,
+            "radiant_win": true,
+            "players": players,
+        });
+        let game = crate::model::Match::from_value(&value).unwrap();
+        let hour = game.hour();
+        store.store_games(&[game], 1, hour + 10).unwrap();
+        let rating = |hero_id: u16, rating: f64, win_rate: f64| RatingRecord {
+            hero_id,
+            rating,
+            rating_se: 10.0,
+            games: 10,
+            wins: (10.0 * win_rate).round() as u64,
+            win_rate,
+            prev_rating: rating,
+            delta: 0.0,
+            rank: 1,
+        };
+        let snapshot = SnapshotRecord {
+            model: ModelRecord {
+                computed_at: hour + 60,
+                patch: "7.40".into(),
+                window_start: hour,
+                window_end: hour + 60,
+                matches: 1,
+                heroes: 3,
+                radiant_advantage: 0.0,
+                iterations: 1,
+                converged: true,
+                log_likelihood: 0.0,
+                lambda: 1.0,
+            },
+            ratings: vec![
+                rating(1, 1600.0, 0.65),
+                rating(2, 1550.0, 0.55),
+                rating(6, 1400.0, 0.35),
+            ],
+        };
+        store.save_snapshot(RatingPeriod::Day, &snapshot).unwrap();
+
+        let response = router(AppState::new(store))
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/graph?period=day&min_games=1")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let nodes = payload["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 3);
+        assert!(
+            nodes
+                .iter()
+                .all(|node| node["pick_rate"].as_f64().unwrap() > 0.0)
+        );
+        let edges = payload["edges"].as_array().unwrap();
+        assert!(edges.iter().any(|edge| {
+            edge["kind"] == "with" && edge["a"] == 1 && edge["b"] == 2 && edge["games"] == 1
+        }));
+        assert!(edges.iter().any(|edge| {
+            edge["kind"] == "against" && edge["a"] == 1 && edge["b"] == 6 && edge["games"] == 1
+        }));
     }
 
     #[test]
