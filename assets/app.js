@@ -22,9 +22,10 @@ const TRANSLATIONS = {
     "app.graphReset": "Clear focus",
     "app.graphLegendRing": "Ring: rating",
     "app.graphLegendArc": "Arc: pick rate",
-    "app.graphLegendGood": "Plays well with",
-    "app.graphLegendBad": "Plays badly with",
+    "app.graphLegendGood": "Good synergy",
+    "app.graphLegendBad": "Bad synergy",
     "app.graphLegendMatchup": "Matchup (arrow favors source)",
+    "app.graphLegendFocusedMatchup": "Focused matchup: green advantage · red disadvantage",
     "app.graphLegendWidth": "Thicker: stronger relationship",
     "app.loadingGraph": "Loading relationship graph…",
     "app.colRank": "#",
@@ -199,6 +200,7 @@ const TRANSLATIONS = {
     "app.graphLegendGood": "配合良好",
     "app.graphLegendBad": "配合不佳",
     "app.graphLegendMatchup": "对位（箭头指向优势方）",
+    "app.graphLegendFocusedMatchup": "聚焦对位：绿色优势 · 红色劣势",
     "app.graphLegendWidth": "越粗：关系越强",
     "app.loadingGraph": "正在加载关系图…",
     "app.colRank": "#",
@@ -823,6 +825,13 @@ const GRAPH_NODE_RADIUS = 19;
 const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
 const GRAPH_CANVAS_MARGIN = 30;
+const GRAPH_COLORS = {
+  synergyPositive: "#c084fc",
+  synergyNegative: "#fb923c",
+  matchupNeutral: "#38bdf8",
+  matchupAdvantage: "#4ade80",
+  matchupDisadvantage: "#fb7185",
+};
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -1190,21 +1199,32 @@ function nodeTooltipHtml(node) {
     <div class="tip-hint">${esc(t("graph.clickToFocus"))}</div>`;
 }
 
-function edgeTooltipHtml(edge, nodeById) {
-  const a = nodeById.get(edge.a);
-  const b = nodeById.get(edge.b);
+function edgeTooltipHtml(edge, nodeById, preferredHeroId = null) {
+  let a = nodeById.get(edge.a);
+  let b = nodeById.get(edge.b);
   if (!a || !b) return "";
+  let observedValue = Number(edge.observed || 0);
+  let expectedValue = Number(edge.expected || 0);
+  let perspectiveLift = edge.lift;
+  if (preferredHeroId != null && edge.b === preferredHeroId && edge.a !== preferredHeroId) {
+    [a, b] = [b, a];
+    if (edge.kind === "against") {
+      observedValue = 1 - observedValue;
+      expectedValue = 1 - expectedValue;
+      perspectiveLift = -perspectiveLift;
+    }
+  }
   const joint = edge.kind === "with" ? t("graph.jointWith") : t("graph.jointVs");
   const title = edge.kind === "with"
     ? (edge.lift >= 0 ? t("graph.playsWell") : t("graph.playsBadly"))
     : t("graph.matchup");
-  const observed = Number(edge.observed || 0) * 100;
-  const expected = Number(edge.expected || 0) * 100;
+  const observed = observedValue * 100;
+  const expected = expectedValue * 100;
   const diff = observed - expected;
   let verdict = "";
   if (edge.kind === "against") {
-    const favored = edge.lift >= 0 ? a : b;
-    const other = edge.lift >= 0 ? b : a;
+    const favored = perspectiveLift >= 0 ? a : b;
+    const other = perspectiveLift >= 0 ? b : a;
     verdict = `<div class="tip-line">${esc(t("graph.overperforms", {
       favored: heroDisplayName(favored),
       other: heroDisplayName(other),
@@ -1383,10 +1403,18 @@ function renderGraph() {
     const width = 1.4 + 6.2 * widthScale;
     const confidence = Number(edge.confidence) || 0.5;
     const opacity = Math.min(0.95, 0.22 + (confidence * 0.45) + (widthScale * 0.3)).toFixed(2);
-    const color = edge.kind === "with"
-      ? (edge.lift >= 0 ? "#4ade80" : "#fb7185")
-      : "#38bdf8";
-    const marker = hasArrow ? ` marker-end="url(#graph-arrow)"` : "";
+    let color;
+    let marker = "";
+    if (edge.kind === "with") {
+      color = edge.lift >= 0 ? GRAPH_COLORS.synergyPositive : GRAPH_COLORS.synergyNegative;
+    } else if (focusId != null) {
+      const advantage = relativeEdgeLift(edge, focusId) >= 0;
+      color = advantage ? GRAPH_COLORS.matchupAdvantage : GRAPH_COLORS.matchupDisadvantage;
+      marker = ` marker-end="url(#graph-arrow-${advantage ? "advantage" : "disadvantage"})"`;
+    } else {
+      color = GRAPH_COLORS.matchupNeutral;
+      marker = ` marker-end="url(#graph-arrow-neutral)"`;
+    }
     edgeLines.push(`<line class="graph-edge" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width.toFixed(2)}" stroke-opacity="${opacity}"${marker} stroke-linecap="round"/>`);
     hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${hitX2}" y2="${hitY2}" stroke="transparent" stroke-width="${Math.max(16, width + 10).toFixed(1)}"/>`);
   });
@@ -1427,11 +1455,17 @@ function renderGraph() {
     </g>`);
   }
 
+  const arrowMarkers = [
+    ["neutral", GRAPH_COLORS.matchupNeutral],
+    ["advantage", GRAPH_COLORS.matchupAdvantage],
+    ["disadvantage", GRAPH_COLORS.matchupDisadvantage],
+  ].map(([key, color]) => `<marker id="graph-arrow-${key}" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="${GRAPH_ARROW_LENGTH}" markerHeight="${GRAPH_ARROW_LENGTH}" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="${color}"/>
+      </marker>`).join("");
+
   el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="${esc(t("graph.graphAria"))}">
     <defs>
-      <marker id="graph-arrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="${GRAPH_ARROW_LENGTH}" markerHeight="${GRAPH_ARROW_LENGTH}" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-        <path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/>
-      </marker>
+      ${arrowMarkers}
       ${defs.join("")}
     </defs>
     <rect class="graph-bg" x="0" y="0" width="${GRAPH_WIDTH}" height="${GRAPH_HEIGHT}"/>
@@ -1480,10 +1514,10 @@ function attachGraphEvents(visibleEdges, nodeById) {
     const line = edgeElements[Number(hit.dataset.edge)];
     const enter = (event) => {
       line?.classList.add("edge-active");
-      placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById));
+      placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById, state.graphFocus));
     };
     hit.addEventListener("mouseenter", enter);
-    hit.addEventListener("mousemove", (event) => placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById)));
+    hit.addEventListener("mousemove", (event) => placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById, state.graphFocus)));
     hit.addEventListener("mouseleave", () => {
       line?.classList.remove("edge-active");
       el.graphTooltip.hidden = true;
@@ -1550,7 +1584,7 @@ function attachGraphEvents(visibleEdges, nodeById) {
     if (!node) return;
     const tooltipHtml = () => {
       const connection = focusConnection(heroId);
-      return connection ? edgeTooltipHtml(connection, nodeById) : nodeTooltipHtml(node);
+      return connection ? edgeTooltipHtml(connection, nodeById, state.graphFocus) : nodeTooltipHtml(node);
     };
     const hover = (event) => {
       nodeEl.classList.add("show-label");
@@ -1562,7 +1596,7 @@ function attachGraphEvents(visibleEdges, nodeById) {
           line.classList.toggle("edge-active", active);
           line.classList.toggle("edge-dim", !active);
         });
-        placeGraphTooltip(event, edgeTooltipHtml(overlapped.edge, nodeById));
+        placeGraphTooltip(event, edgeTooltipHtml(overlapped.edge, nodeById, state.graphFocus));
         return;
       }
       edgeElements.forEach((line) => {
