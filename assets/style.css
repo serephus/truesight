@@ -488,28 +488,6 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; c
   border-radius: 2px;
   background: linear-gradient(90deg, rgba(152, 168, 184, .45), var(--accent));
 }
-.graph-focus { margin-bottom: 12px; }
-.graph-focus-card {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  background: rgba(10, 16, 22, .55);
-}
-.graph-focus-main { flex: 1; min-width: 180px; }
-.graph-focus-pick { color: var(--muted); font-size: 13px; }
-.graph-detail-btn {
-  border: 1px solid var(--line-soft);
-  background: var(--panel-2);
-  color: var(--text);
-  border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 12px;
-}
-.graph-detail-btn:hover { border-color: rgba(212, 176, 106, .5); color: var(--accent-bright); }
 .graph-canvas-wrap { position: relative; }
 .graph-canvas {
   position: relative;
@@ -583,21 +561,6 @@ body[data-view="graph"] #view-graph .graph-canvas {
   color: var(--accent);
   font-size: 11px;
 }
-.graph-relationships { margin-top: 14px; }
-.graph-relations-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px 18px;
-}
-.graph-rel-row { gap: 7px; padding: 5px 0; font-size: 12px; }
-.graph-rel-row .pp {
-  min-width: 36px;
-  text-align: right;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.graph-rel-row .games { font-size: 11px; }
-
 @media (max-width: 1080px) {
   .topbar-right { justify-content: flex-start; padding: 0 0 10px; }
 }
@@ -614,5 +577,4 @@ body[data-view="graph"] #view-graph .graph-canvas {
   .detail-head { flex-wrap: wrap; }
   .big-rating { margin-left: 0; text-align: left; }
   .graph-legend { margin-left: 0; }
-  .graph-relations-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
