@@ -698,7 +698,7 @@ function renderGraphRelationships(node, edges, nodeById) {
   const columnHtml = (column) => `
     <div class="counter-col">
       <h3>${column.title}</h3>
-      ${column.items.length ? column.items.slice(0, 5).map((item) => {
+      ${column.items.length ? column.items.slice(0, 15).map((item) => {
         const pp = (item.observed - item.expected) * 100;
         return `<div class="counter-row graph-rel-row">
           ${heroIcon(item.other.icon, "small", item.other.icon_url)}
