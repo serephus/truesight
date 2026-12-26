@@ -537,6 +537,51 @@ body[data-view="graph"] #view-graph .graph-controls { margin-bottom: 8px; }
 body[data-view="graph"] #view-graph .graph-canvas {
   height: clamp(320px, calc(100dvh - 255px), 840px);
 }
+@media (min-width: 900px) {
+  body[data-view="graph"] {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  body[data-view="graph"] .topbar,
+  body[data-view="graph"] .toolbar { flex: 0 0 auto; }
+  body[data-view="graph"] main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 10px clamp(16px, 4vw, 44px) 10px;
+  }
+  body[data-view="graph"] #view-graph {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  body[data-view="graph"] #view-graph .summary { display: none; }
+  body[data-view="graph"] #view-graph .graph-card {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    padding: 10px;
+  }
+  body[data-view="graph"] #view-graph .graph-controls { flex: 0 0 auto; }
+  body[data-view="graph"] #view-graph .graph-focus { flex: 0 0 auto; }
+  body[data-view="graph"] #view-graph .graph-canvas-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  body[data-view="graph"] #view-graph .graph-canvas { height: 100%; }
+  body[data-view="graph"] #view-graph .graph-relationships {
+    flex: 0 0 auto;
+    max-height: 22vh;
+    overflow: auto;
+    margin-top: 10px;
+  }
+}
 .graph-edge { transition: opacity .12s ease, stroke-opacity .12s ease; pointer-events: none; }
 .graph-edge.edge-dim { opacity: .06 !important; stroke-opacity: .06 !important; }
 .graph-edge.edge-active { opacity: 1 !important; stroke-opacity: 1 !important; }
@@ -547,7 +592,7 @@ body[data-view="graph"] #view-graph .graph-canvas {
 .graph-node .node-ring { filter: drop-shadow(0 0 3px rgba(0, 0, 0, .55)); }
 .graph-node .node-label {
   fill: var(--text);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   paint-order: stroke;
   stroke: rgba(8, 12, 17, .95);
