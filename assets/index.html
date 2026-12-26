@@ -12,44 +12,50 @@
       <span class="mark">◈</span>
       <span>Truth<em>sight</em></span>
     </div>
-    <div class="meta" id="meta">
-      <span class="muted">Loading ratings…</span>
+    <div class="topbar-right">
+      <div class="meta" id="meta">
+        <span class="muted" data-i18n="app.loadingRatings">Loading ratings…</span>
+      </div>
+      <div id="language-toggle" class="language-toggle" role="group" data-i18n-aria-label="app.language" aria-label="Language">
+        <button class="language-option active" type="button" data-language="en" aria-pressed="true" aria-label="English">EN</button>
+        <button class="language-option" type="button" data-language="zh-CN" aria-pressed="false" aria-label="简体中文">中文</button>
+      </div>
     </div>
   </header>
 
-  <nav class="view-tabs" id="views" aria-label="Views">
-    <button class="view-tab active" type="button" data-view="strength">Hero strength</button>
-    <button class="view-tab" type="button" data-view="graph">Hero relationships</button>
-    <button class="view-tab" type="button" data-view="stats">Game stats</button>
+  <nav class="view-tabs" id="views" aria-label="Views" data-i18n-aria-label="app.viewsAria">
+    <button class="view-tab active" type="button" data-view="strength" data-i18n="app.navStrength">Hero strength</button>
+    <button class="view-tab" type="button" data-view="graph" data-i18n="app.navGraph">Hero relationships</button>
+    <button class="view-tab" type="button" data-view="stats" data-i18n="app.navStats">Game stats</button>
   </nav>
 
   <nav class="toolbar">
-    <span class="toolbar-label">Period</span>
+    <span class="toolbar-label" data-i18n="app.periodLabel">Period</span>
     <div class="tabs" id="periods">
-      <button class="tab active" type="button" data-period="day">Day</button>
-      <button class="tab" type="button" data-period="week">Week</button>
-      <button class="tab" type="button" data-period="month">Month</button>
+      <button class="tab active" type="button" data-period="day" data-i18n="period.day">Day</button>
+      <button class="tab" type="button" data-period="week" data-i18n="period.week">Week</button>
+      <button class="tab" type="button" data-period="month" data-i18n="period.month">Month</button>
     </div>
-    <input id="search" class="search" type="search" placeholder="Search hero…" autocomplete="off">
+    <input id="search" class="search" type="search" placeholder="Search hero…" data-i18n-placeholder="app.searchPlaceholder" autocomplete="off">
   </nav>
 
   <div id="error" class="error" role="alert" aria-live="polite" hidden></div>
 
   <main>
     <section id="view-strength" class="view">
-      <h1 class="page-title">Hero strength</h1>
+      <h1 class="page-title" data-i18n="app.headingStrength">Hero strength</h1>
       <div class="summary" id="summary"></div>
       <div class="table-wrap">
         <table class="leaderboard">
           <thead>
             <tr>
-              <th class="num">#</th>
-              <th>Hero</th>
-              <th class="num">Rating</th>
-              <th class="num">±</th>
-              <th class="num">Δ</th>
-              <th class="num">Games</th>
-              <th class="num">Win rate</th>
+              <th class="num" data-i18n="app.colRank">#</th>
+              <th data-i18n="app.colHero">Hero</th>
+              <th class="num" data-i18n="app.colRating">Rating</th>
+              <th class="num" data-i18n="app.colSe">±</th>
+              <th class="num" data-i18n="app.colDelta">Δ</th>
+              <th class="num" data-i18n="app.colGames">Games</th>
+              <th class="num" data-i18n="app.colWinRate">Win rate</th>
             </tr>
           </thead>
           <tbody id="hero-rows"></tbody>
@@ -58,30 +64,30 @@
     </section>
 
     <section id="view-graph" class="view" hidden>
-      <h1 class="page-title">Hero relationships</h1>
+      <h1 class="page-title" data-i18n="app.navGraph">Hero relationships</h1>
       <div class="summary" id="graph-summary"></div>
       <div class="graph-card">
         <div class="graph-controls">
-          <span class="toolbar-label">Edges</span>
+          <span class="toolbar-label" data-i18n="app.graphEdges">Edges</span>
           <div class="tabs" id="graph-kinds">
-            <button class="tab active" type="button" data-kind="both">Both</button>
-            <button class="tab" type="button" data-kind="with">Synergy</button>
-            <button class="tab" type="button" data-kind="against">Matchups</button>
+            <button class="tab active" type="button" data-kind="both" data-i18n="app.graphBoth">Both</button>
+            <button class="tab" type="button" data-kind="with" data-i18n="app.graphWith">Synergy</button>
+            <button class="tab" type="button" data-kind="against" data-i18n="app.graphAgainst">Matchups</button>
           </div>
-          <button id="graph-reset" class="graph-reset" type="button" hidden>Clear focus</button>
+          <button id="graph-reset" class="graph-reset" type="button" hidden data-i18n="app.graphReset">Clear focus</button>
           <div class="graph-legend">
-            <span class="legend-item"><i class="legend-ring"></i>Ring: rating</span>
-            <span class="legend-item"><i class="legend-arc"></i>Arc: pick rate</span>
-            <span class="legend-item"><i style="background:#4ade80"></i>Plays well with</span>
-            <span class="legend-item"><i style="background:#fb7185"></i>Plays badly with</span>
-            <span class="legend-item"><i style="background:#38bdf8"></i>Matchup (arrow favors source)</span>
-            <span class="legend-item"><i class="legend-width"></i>Thicker: stronger relationship</span>
+            <span class="legend-item"><i class="legend-ring"></i><span data-i18n="app.graphLegendRing">Ring: rating</span></span>
+            <span class="legend-item"><i class="legend-arc"></i><span data-i18n="app.graphLegendArc">Arc: pick rate</span></span>
+            <span class="legend-item"><i style="background:#4ade80"></i><span data-i18n="app.graphLegendGood">Plays well with</span></span>
+            <span class="legend-item"><i style="background:#fb7185"></i><span data-i18n="app.graphLegendBad">Plays badly with</span></span>
+            <span class="legend-item"><i style="background:#38bdf8"></i><span data-i18n="app.graphLegendMatchup">Matchup (arrow favors source)</span></span>
+            <span class="legend-item"><i class="legend-width"></i><span data-i18n="app.graphLegendWidth">Thicker: stronger relationship</span></span>
           </div>
         </div>
         <div id="graph-focus" class="graph-focus" hidden></div>
         <div class="graph-canvas-wrap">
           <div id="graph-canvas" class="graph-canvas">
-            <p class="muted chart-empty">Loading relationship graph…</p>
+            <p class="muted chart-empty" data-i18n="app.loadingGraph">Loading relationship graph…</p>
           </div>
           <div id="graph-tooltip" class="graph-tooltip" hidden></div>
         </div>
@@ -90,27 +96,27 @@
     </section>
 
     <section id="view-stats" class="view" hidden>
-      <h1 class="page-title">Aggregate game statistics</h1>
+      <h1 class="page-title" data-i18n="app.headingStats">Aggregate game statistics</h1>
       <div class="summary" id="stats-summary"></div>
       <div class="stat-grid">
         <article class="chart-card">
-          <h2>Total games played <small>all matches</small></h2>
+          <h2><span data-i18n="app.statsTotalGamesTitle">Total games played</span> <small data-i18n="app.statsAllMatches">all matches</small></h2>
           <div id="chart-total-games" class="chart-box"></div>
         </article>
         <article class="chart-card" id="stats-duration-card">
-          <h2>Average game duration <small>Ranked All Pick</small></h2>
+          <h2><span data-i18n="app.statsAvgDurationTitle">Average game duration</span> <small data-i18n="app.statsRankedAllPick">Ranked All Pick</small></h2>
           <div id="chart-avg-duration" class="chart-box"></div>
         </article>
         <article class="chart-card chart-wide" id="stats-modes-card">
-          <h2>Game mode ratio <small>share per day · all matches</small></h2>
+          <h2><span data-i18n="app.statsModeRatioTitle">Game mode ratio</span> <small data-i18n="app.statsSharePerDay">share per day · all matches</small></h2>
           <div id="chart-game-modes" class="chart-box"></div>
           <div id="game-mode-legend" class="chart-legend"></div>
           <div id="game-mode-breakdown" class="mode-breakdown"></div>
         </article>
         <article class="chart-card chart-wide" id="stats-heroes-card">
           <div class="chart-head">
-            <h2>Hero rates <small>Ranked All Pick</small></h2>
-            <label class="hero-select-wrap">Hero
+            <h2><span data-i18n="app.statsHeroRatesTitle">Hero rates</span> <small data-i18n="app.statsRankedAllPick">Ranked All Pick</small></h2>
+            <label class="hero-select-wrap"><span data-i18n="app.statsHeroLabel">Hero</span>
               <select id="stat-hero"></select>
             </label>
           </div>
@@ -124,7 +130,7 @@
   <div id="modal" class="modal" hidden>
     <div class="modal-backdrop" data-close></div>
     <article class="modal-card" role="dialog" aria-modal="true">
-      <button class="close" data-close aria-label="Close">×</button>
+      <button class="close" data-close aria-label="Close" data-i18n-aria-label="app.modalClose">×</button>
       <div id="modal-body"></div>
     </article>
   </div>

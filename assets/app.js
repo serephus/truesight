@@ -1,7 +1,370 @@
+const TRANSLATIONS = {
+  en: {
+    "app.title": "Truesight — Dota 2 hero strength",
+    "app.loadingRatings": "Loading ratings…",
+    "app.viewsAria": "Views",
+    "app.navStrength": "Hero strength",
+    "app.navGraph": "Hero relationships",
+    "app.navStats": "Game stats",
+    "app.periodLabel": "Period",
+    "app.periodDay": "Day",
+    "app.periodWeek": "Week",
+    "app.periodMonth": "Month",
+    "app.searchPlaceholder": "Search hero…",
+    "app.language": "Language",
+    "app.headingStrength": "Hero strength",
+    "app.headingStats": "Aggregate game statistics",
+    "app.graphEdges": "Edges",
+    "app.graphBoth": "Both",
+    "app.graphWith": "Synergy",
+    "app.graphAgainst": "Matchups",
+    "app.graphReset": "Clear focus",
+    "app.graphLegendRing": "Ring: rating",
+    "app.graphLegendArc": "Arc: pick rate",
+    "app.graphLegendGood": "Plays well with",
+    "app.graphLegendBad": "Plays badly with",
+    "app.graphLegendMatchup": "Matchup (arrow favors source)",
+    "app.graphLegendWidth": "Thicker: stronger relationship",
+    "app.loadingGraph": "Loading relationship graph…",
+    "app.colRank": "#",
+    "app.colHero": "Hero",
+    "app.colRating": "Rating",
+    "app.colSe": "±",
+    "app.colDelta": "Δ",
+    "app.colGames": "Games",
+    "app.colWinRate": "Win rate",
+    "app.statsTotalGamesTitle": "Total games played",
+    "app.statsAllMatches": "all matches",
+    "app.statsAvgDurationTitle": "Average game duration",
+    "app.statsRankedAllPick": "Ranked All Pick",
+    "app.statsModeRatioTitle": "Game mode ratio",
+    "app.statsSharePerDay": "share per day · all matches",
+    "app.statsHeroRatesTitle": "Hero rates",
+    "app.statsHeroLabel": "Hero",
+    "app.modalClose": "Close",
+    "period.day": "Day",
+    "period.week": "Week",
+    "period.month": "Month",
+    "lobby.0": "Normal",
+    "lobby.1": "Practice",
+    "lobby.2": "Tournament",
+    "lobby.3": "Tutorial",
+    "lobby.4": "Co-op vs Bots",
+    "lobby.5": "Team Match",
+    "lobby.6": "Solo Queue",
+    "lobby.7": "Ranked",
+    "lobby.8": "1v1 Mid",
+    "lobby.9": "Battle Cup",
+    "mode.0": "Unknown",
+    "mode.1": "All Pick",
+    "mode.2": "Captains Mode",
+    "mode.3": "Captains Draft",
+    "mode.4": "Random Draft",
+    "mode.5": "Single Draft",
+    "mode.6": "All Random",
+    "mode.7": "Intro",
+    "mode.8": "Diretide",
+    "mode.9": "Reverse Captains Mode",
+    "mode.11": "Tutorial",
+    "mode.12": "Mid Only",
+    "mode.13": "Least Played",
+    "mode.14": "Limited Heroes",
+    "mode.15": "Compendium",
+    "mode.16": "Captains Mode",
+    "mode.17": "Balanced Draft",
+    "mode.18": "Ability Draft",
+    "mode.20": "All Random Deathmatch",
+    "mode.21": "1v1 Mid",
+    "mode.22": "All Pick",
+    "mode.23": "Turbo",
+    "mode.24": "Mutation",
+    "mode.25": "Coaches",
+    "common.lobbyFallback": "Lobby {id}",
+    "common.modeFallback": "Mode {id}",
+    "chart.noData": "No data for this period yet.",
+    "chart.timelineChart": "timeline chart",
+    "chart.dailyPoints": "{count} daily points",
+    "chart.hourlyPoints": "{count} hourly points",
+    "duration.format": "{minutes}m {seconds}s",
+    "stats.window": "Window",
+    "stats.dailyBuckets": "Daily buckets",
+    "stats.hourlyBuckets": "Hourly buckets",
+    "stats.totalGames": "Total games",
+    "stats.rankedAllPick": "Ranked All Pick",
+    "stats.averageDuration": "Average duration",
+    "stats.totalGamesChart": "total games",
+    "stats.avgDurationChart": "average duration",
+    "stats.modeRatioChart": "game mode ratio",
+    "stats.gameCount": "{games} games",
+    "stats.heroOption": "{name} · {pick}% pick · {win}% WR",
+    "stats.noHeroPicks": "No hero picks for this period yet.",
+    "stats.heroPickWinChart": "hero pick and win rate",
+    "stats.pickRate": "Pick rate",
+    "stats.ofAllHeroPicks": "of all hero picks",
+    "stats.winRate": "Win rate",
+    "graph.noRatingsPeriod": "No ratings for this period yet. The collector needs some public ranked matches first.",
+    "graph.noRelationshipData": "No relationship data for this period yet.",
+    "graph.nodeAria": "{name}: rating {rating}",
+    "graph.graphAria": "Hero relationship graph",
+    "graph.rating": "Rating",
+    "graph.pickRate": "Pick rate",
+    "graph.winRate": "Win rate",
+    "graph.wrShort": "WR",
+    "graph.games": "{count} games",
+    "graph.clickToFocus": "Click to focus relationships",
+    "graph.jointWith": "with",
+    "graph.jointVs": "vs",
+    "graph.playsWell": "Plays well with",
+    "graph.playsBadly": "Plays badly with",
+    "graph.matchup": "Matchup",
+    "graph.overperforms": "{favored} overperforms vs {other}",
+    "graph.observedExpected": "{observed}% observed · {expected}% expected",
+    "graph.lift": "Lift",
+    "graph.pp": "pp",
+    "graph.significant": "significant",
+    "graph.notSignificant": "not significant",
+    "graph.fdr": "(FDR 5%)",
+    "graph.focusLine": "#{rank} · Rating {rating} {delta} · {win}% WR · {games} games",
+    "graph.pickRateValue": "{rate}% pick rate",
+    "graph.heroDetails": "Hero details",
+    "graph.goodWith": "Good with",
+    "graph.badWith": "Bad with",
+    "graph.beats": "Beats",
+    "graph.losesTo": "Loses to",
+    "graph.noEdges": "No edges above the min-games filter.",
+    "graph.window": "window",
+    "graph.summaryEdges": "{nodes} heroes · {edges} edges shown",
+    "graph.focusedOn": "Focused on {name} · strongest good and bad edges shown",
+    "graph.unfocused": "Top best and worst edge per hero · click a node to focus",
+    "meta.patch": "Patch",
+    "meta.computed": "Computed",
+    "meta.sample": "Sample",
+    "meta.matches": "matches",
+    "meta.radiantEdge": "Radiant edge",
+    "meta.ratingsMethod": "Ratings from Bradley–Terry over cross-team hero pairs",
+    "meta.notConverged": "last fit did not fully converge",
+    "meta.heroesNotLoaded": "Hero names/icons are not loaded yet; check Steam GetHeroes access.",
+    "leaderboard.noRatings": "No ratings for this period yet. The collector needs some public ranked matches first.",
+    "detail.winRate": "{rate}% win rate",
+    "detail.wins": "{count} wins",
+    "detail.window": "window",
+    "detail.ratingHistory": "Rating history",
+    "detail.notEnoughHistory": "Not enough rating history yet.",
+    "detail.chartAria": "Rating history",
+    "detail.chartNote": "Last {count} snapshots · {min}–{max} rating",
+    "detail.gamesShort": "{count}g",
+    "detail.beats": "Beats",
+    "detail.losesTo": "Loses to",
+    "detail.notEnoughGames": "Not enough games yet.",
+    "attr.str": "str",
+    "attr.agi": "agi",
+    "attr.int": "int",
+    "attr.all": "all",
+    "attack_type.melee": "Melee",
+    "attack_type.ranged": "Ranged",
+    "role.carry": "Carry",
+    "role.escape": "Escape",
+    "role.nuker": "Nuker",
+    "role.initiator": "Initiator",
+    "role.durable": "Durable",
+    "role.disabler": "Disabler",
+    "role.support": "Support",
+    "role.jungler": "Jungler",
+    "role.pusher": "Pusher",
+  },
+  "zh-CN": {
+    "app.title": "Truesight — Dota 2 英雄强度",
+    "app.loadingRatings": "正在加载评分…",
+    "app.viewsAria": "视图",
+    "app.navStrength": "英雄强度",
+    "app.navGraph": "英雄关系",
+    "app.navStats": "对局统计",
+    "app.periodLabel": "周期",
+    "app.periodDay": "日",
+    "app.periodWeek": "周",
+    "app.periodMonth": "月",
+    "app.searchPlaceholder": "搜索英雄…",
+    "app.language": "语言",
+    "app.headingStrength": "英雄强度",
+    "app.headingStats": "综合对局统计",
+    "app.graphEdges": "连线",
+    "app.graphBoth": "全部",
+    "app.graphWith": "协同",
+    "app.graphAgainst": "对位",
+    "app.graphReset": "清除聚焦",
+    "app.graphLegendRing": "圆环：评分",
+    "app.graphLegendArc": "弧线：选取率",
+    "app.graphLegendGood": "配合良好",
+    "app.graphLegendBad": "配合不佳",
+    "app.graphLegendMatchup": "对位（箭头指向优势方）",
+    "app.graphLegendWidth": "越粗：关系越强",
+    "app.loadingGraph": "正在加载关系图…",
+    "app.colRank": "#",
+    "app.colHero": "英雄",
+    "app.colRating": "评分",
+    "app.colSe": "±",
+    "app.colDelta": "Δ",
+    "app.colGames": "场次",
+    "app.colWinRate": "胜率",
+    "app.statsTotalGamesTitle": "总对局数",
+    "app.statsAllMatches": "所有比赛",
+    "app.statsAvgDurationTitle": "平均对局时长",
+    "app.statsRankedAllPick": "天梯全英雄选择",
+    "app.statsModeRatioTitle": "游戏模式占比",
+    "app.statsSharePerDay": "每日占比 · 所有比赛",
+    "app.statsHeroRatesTitle": "英雄比率",
+    "app.statsHeroLabel": "英雄",
+    "app.modalClose": "关闭",
+    "period.day": "日",
+    "period.week": "周",
+    "period.month": "月",
+    "lobby.0": "普通",
+    "lobby.1": "练习",
+    "lobby.2": "锦标赛",
+    "lobby.3": "教程",
+    "lobby.4": "合作对抗机器人",
+    "lobby.5": "战队赛",
+    "lobby.6": "单排",
+    "lobby.7": "天梯",
+    "lobby.8": "1v1 中路",
+    "lobby.9": "勇士联赛",
+    "mode.0": "未知",
+    "mode.1": "全英雄选择",
+    "mode.2": "队长模式",
+    "mode.3": "队长征召",
+    "mode.4": "随机征召",
+    "mode.5": "单一征召",
+    "mode.6": "全随机",
+    "mode.7": "新手教程",
+    "mode.8": "夜魇暗潮",
+    "mode.9": "反队长模式",
+    "mode.11": "新手教程",
+    "mode.12": "仅中路",
+    "mode.13": "最少挑选",
+    "mode.14": "限定英雄",
+    "mode.15": "勇士令状",
+    "mode.16": "队长模式",
+    "mode.17": "均衡征召",
+    "mode.18": "技能征召",
+    "mode.20": "全随机死亡竞赛",
+    "mode.21": "1v1 中路",
+    "mode.22": "全英雄选择",
+    "mode.23": "加速模式",
+    "mode.24": "变异模式",
+    "mode.25": "教练",
+    "common.lobbyFallback": "大厅 {id}",
+    "common.modeFallback": "模式 {id}",
+    "chart.noData": "此周期暂无数据。",
+    "chart.timelineChart": "时间线图表",
+    "chart.dailyPoints": "{count} 个每日数据点",
+    "chart.hourlyPoints": "{count} 个每小时数据点",
+    "duration.format": "{minutes}分{seconds}秒",
+    "stats.window": "时间范围",
+    "stats.dailyBuckets": "每日分桶",
+    "stats.hourlyBuckets": "每小时分桶",
+    "stats.totalGames": "总对局",
+    "stats.rankedAllPick": "天梯全英雄选择",
+    "stats.averageDuration": "平均时长",
+    "stats.totalGamesChart": "总对局数",
+    "stats.avgDurationChart": "平均对局时长",
+    "stats.modeRatioChart": "游戏模式占比",
+    "stats.gameCount": "{games} 场",
+    "stats.heroOption": "{name} · 选取率 {pick}% · 胜率 {win}%",
+    "stats.noHeroPicks": "此周期暂无英雄选取数据。",
+    "stats.heroPickWinChart": "英雄选取率与胜率",
+    "stats.pickRate": "选取率",
+    "stats.ofAllHeroPicks": "占全部英雄选取",
+    "stats.winRate": "胜率",
+    "graph.noRatingsPeriod": "此周期暂无评分。采集器需要先收集一些公开天梯比赛。",
+    "graph.noRelationshipData": "此周期暂无关系数据。",
+    "graph.nodeAria": "{name}：评分 {rating}",
+    "graph.graphAria": "英雄关系图",
+    "graph.rating": "评分",
+    "graph.pickRate": "选取率",
+    "graph.winRate": "胜率",
+    "graph.wrShort": "胜率",
+    "graph.games": "{count} 场",
+    "graph.clickToFocus": "点击聚焦关系",
+    "graph.jointWith": "与",
+    "graph.jointVs": "对阵",
+    "graph.playsWell": "配合良好",
+    "graph.playsBadly": "配合不佳",
+    "graph.matchup": "对位",
+    "graph.overperforms": "{favored} 对 {other} 表现超预期",
+    "graph.observedExpected": "实际 {observed}% · 预期 {expected}%",
+    "graph.lift": "差值",
+    "graph.pp": "百分点",
+    "graph.significant": "显著",
+    "graph.notSignificant": "不显著",
+    "graph.fdr": "FDR 5%",
+    "graph.focusLine": "#{rank} · 评分 {rating} {delta} · 胜率 {win}% · {games} 场",
+    "graph.pickRateValue": "{rate}% 选取率",
+    "graph.heroDetails": "英雄详情",
+    "graph.goodWith": "好搭档",
+    "graph.badWith": "差搭档",
+    "graph.beats": "克制",
+    "graph.losesTo": "被克制",
+    "graph.noEdges": "没有超过最少场次筛选的连线。",
+    "graph.window": "窗口",
+    "graph.summaryEdges": "{nodes} 名英雄 · 显示 {edges} 条连线",
+    "graph.focusedOn": "聚焦 {name} · 显示最强的好/差关系",
+    "graph.unfocused": "每位英雄最强与最弱关系 · 点击节点聚焦",
+    "meta.patch": "版本",
+    "meta.computed": "计算时间",
+    "meta.sample": "样本",
+    "meta.matches": "场比赛",
+    "meta.radiantEdge": "天辉优势",
+    "meta.ratingsMethod": "基于跨队英雄配对的 Bradley–Terry 评分",
+    "meta.notConverged": "上次拟合未完全收敛",
+    "meta.heroesNotLoaded": "英雄名称/图标尚未加载；请检查 Steam GetHeroes 访问。",
+    "leaderboard.noRatings": "此周期暂无评分。采集器需要先收集一些公开天梯比赛。",
+    "detail.winRate": "胜率 {rate}%",
+    "detail.wins": "{count} 胜",
+    "detail.window": "统计窗口",
+    "detail.ratingHistory": "评分历史",
+    "detail.notEnoughHistory": "评分历史数据不足。",
+    "detail.chartAria": "评分历史",
+    "detail.chartNote": "最近 {count} 次快照 · 评分 {min}–{max}",
+    "detail.gamesShort": "{count}场",
+    "detail.beats": "克制",
+    "detail.losesTo": "被克制",
+    "detail.notEnoughGames": "对局数据不足。",
+    "attr.str": "力量",
+    "attr.agi": "敏捷",
+    "attr.int": "智力",
+    "attr.all": "全才",
+    "attack_type.melee": "近战",
+    "attack_type.ranged": "远程",
+    "role.carry": "核心",
+    "role.escape": "逃生",
+    "role.nuker": "爆发",
+    "role.initiator": "先手",
+    "role.durable": "耐久",
+    "role.disabler": "控制",
+    "role.support": "辅助",
+    "role.jungler": "打野",
+    "role.pusher": "推进",
+  },
+};
+
+function detectLanguage() {
+  try {
+    const stored = localStorage.getItem("truesight.language");
+    if (stored && TRANSLATIONS[stored]) return stored;
+  } catch { /* ignore storage errors */ }
+  const browser = (navigator.language || "en").toLowerCase();
+  return browser.startsWith("zh") ? "zh-CN" : "en";
+}
+
 const state = {
+  language: detectLanguage(),
   view: "strength",
   period: "day",
   heroes: [],
+  metaData: null,
+  statsData: null,
+  heroStats: null,
+  detail: null,
   statsHeroId: null,
   search: "",
   loading: false,
@@ -12,6 +375,26 @@ const state = {
   graphPositions: new Map(),
   graphRequest: 0,
 };
+
+function formatMessage(value, vars = {}) {
+  return String(value).replace(/\{(\w+)\}/g, (match, key) => (
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : match
+  ));
+}
+
+function tOr(key, fallback, vars = {}) {
+  const table = TRANSLATIONS[state.language] || TRANSLATIONS.en;
+  const value = table[key] ?? TRANSLATIONS.en[key];
+  return formatMessage(value ?? fallback, vars);
+}
+
+function t(key, vars = {}) {
+  return tOr(key, key, vars);
+}
+
+function locale() {
+  return state.language === "zh-CN" ? "zh-CN" : "en-US";
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,14 +425,30 @@ const el = {
   heroRateLegend: $("hero-rate-legend"),
   heroRows: $("hero-rows"),
   search: $("search"),
+  languageToggle: $("language-toggle"),
   modal: $("modal"),
   modalBody: $("modal-body"),
 };
 
 const CDN = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes";
 
+function applyStaticTranslations() {
+  document.title = t("app.title");
+  document.documentElement.lang = state.language;
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+    node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
+  });
+  document.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
+  });
+}
+
 function showDetail(detail) {
   state.lastFocused = document.activeElement;
+  state.detail = detail;
   el.modalBody.innerHTML = detailHtml(detail);
   el.modal.hidden = false;
   document.body.style.overflow = "hidden";
@@ -63,7 +462,7 @@ function esc(value) {
 }
 
 function num(value, digits = 0) {
-  return Number(value ?? 0).toLocaleString(undefined, {
+  return Number(value ?? 0).toLocaleString(locale(), {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
@@ -84,14 +483,14 @@ function deltaHtml(delta) {
 
 function formatTime(unix) {
   if (!unix) return "—";
-  return new Date(unix * 1000).toLocaleString(undefined, {
+  return new Date(unix * 1000).toLocaleString(locale(), {
     year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
 }
 
 function formatHour(unix) {
   if (!unix) return "";
-  return new Date(unix * 1000).toLocaleString(undefined, {
+  return new Date(unix * 1000).toLocaleString(locale(), {
     month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
 }
@@ -101,35 +500,40 @@ function formatBucket(unix, interval) {
   const options = interval === "day"
     ? { month: "short", day: "numeric" }
     : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
-  return new Date(unix * 1000).toLocaleString(undefined, options);
+  return new Date(unix * 1000).toLocaleString(locale(), options);
 }
 
 function formatDuration(seconds) {
   const value = Number(seconds || 0);
   const minutes = Math.floor(value / 60);
   const rest = Math.round(value % 60);
-  return `${minutes}m ${String(rest).padStart(2, "0")}s`;
+  return t("duration.format", { minutes, seconds: String(rest).padStart(2, "0") });
 }
 
-const LOBBY_LABELS = {
-  0: "Normal", 1: "Practice", 2: "Tournament", 3: "Tutorial",
-  4: "Co-op vs Bots", 5: "Team Match", 6: "Solo Queue",
-  7: "Ranked", 8: "1v1 Mid", 9: "Battle Cup",
-};
-const GAME_MODE_LABELS = {
-  0: "Unknown", 1: "All Pick", 2: "Captains Mode", 3: "Captains Draft",
-  4: "Random Draft", 5: "Single Draft", 6: "All Random", 7: "Intro",
-  8: "Diretide", 9: "Reverse Captains Mode", 11: "Tutorial", 12: "Mid Only",
-  13: "Least Played", 14: "Limited Heroes", 15: "Compendium",
-  16: "Captains Mode", 17: "Balanced Draft", 18: "Ability Draft",
-  20: "All Random Deathmatch", 21: "1v1 Mid", 22: "All Pick",
-  23: "Turbo", 24: "Mutation", 25: "Coaches",
-};
-
 function modeLabel(lobbyType, gameMode) {
-  const lobby = LOBBY_LABELS[lobbyType] || `Lobby ${lobbyType}`;
-  const mode = GAME_MODE_LABELS[gameMode] || `Mode ${gameMode}`;
+  const lobbyKey = `lobby.${lobbyType}`;
+  const modeKey = `mode.${gameMode}`;
+  const lobby = tOr(lobbyKey, t("common.lobbyFallback", { id: lobbyType }));
+  const mode = tOr(modeKey, t("common.modeFallback", { id: gameMode }));
   return `${lobby} · ${mode}`;
+}
+
+function attrLabel(value) {
+  if (!value) return "";
+  return tOr(`attr.${String(value).toLowerCase()}`, value);
+}
+
+function attackTypeLabel(value) {
+  if (!value) return "";
+  return tOr(`attack_type.${String(value).toLowerCase()}`, value);
+}
+
+function roleLabel(value) {
+  return tOr(`role.${String(value).toLowerCase()}`, value);
+}
+
+function roleLabels(roles) {
+  return (roles || []).map(roleLabel);
 }
 
 const SERIES_COLORS = ["#5eead4", "#fbbf24", "#38bdf8", "#fb7185", "#a78bfa", "#4ade80"];
@@ -160,8 +564,9 @@ async function loadHeroes() {
   try {
     const data = await api(`/api/heroes?period=${state.period}`);
     state.heroes = data.heroes || [];
+    state.metaData = data;
     if (state.heroes.length && state.heroes.every((hero) => !hero.name)) {
-      showError(new Error("Hero names/icons are not loaded yet; check Steam GetHeroes access."));
+      showError(new Error(t("meta.heroesNotLoaded")));
     }
     renderMeta(data);
     renderLeaderboard();
@@ -187,7 +592,7 @@ function lineChart(hours, series, options = {}) {
   const plotH = height - pad.top - pad.bottom;
   const values = series.flatMap((s) => s.values.filter((v) => Number.isFinite(v)));
   if (!hours.length || !values.length) {
-    return `<p class="muted chart-empty">No data for this period yet.</p>`;
+    return `<p class="muted chart-empty">${esc(t("chart.noData"))}</p>`;
   }
   let min = Math.min(...values);
   let max = Math.max(...values);
@@ -231,30 +636,30 @@ function lineChart(hours, series, options = {}) {
   }).join("");
   const first = formatBucket(hours[0], options.interval);
   const last = formatBucket(hours[hours.length - 1], options.interval);
-  const pointLabel = options.interval === "day" ? "daily points" : "hourly points";
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(options.label || "timeline chart")}">
+  const pointsKey = options.interval === "day" ? "chart.dailyPoints" : "chart.hourlyPoints";
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(options.label || t("chart.timelineChart"))}">
       ${grid}
       ${paths}
       <text x="${pad.left}" y="${height - 6}" class="chart-label">${esc(first)}</text>
       <text x="${width - pad.right}" y="${height - 6}" text-anchor="end" class="chart-label">${esc(last)}</text>
     </svg>
-    <div class="chart-note">${hours.length} ${pointLabel}${options.note ? ` · ${esc(options.note)}` : ""}</div>`;
+    <div class="chart-note">${esc(t(pointsKey, { count: hours.length }))}${options.note ? ` · ${esc(options.note)}` : ""}</div>`;
 }
 
 function renderStats(data) {
   const windowEnd = data.window_end || 0;
   const windowRange = data.window_start && windowEnd
-    ? `<span>Window <b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b></span>`
+    ? `<span>${esc(t("stats.window"))} <b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b></span>`
     : "";
   const avg = data.average_duration_secs == null ? "—" : formatDuration(data.average_duration_secs);
   const interval = data.interval || "hour";
   const isMonth = data.period === "month";
   el.statsSummary.innerHTML = [
     windowRange,
-    `<span><b>${interval === "day" ? "Daily" : "Hourly"}</b> buckets</span>`,
-    `<span>Total games <b>${num(data.total_games)}</b></span>`,
-    isMonth ? `<span>Ranked All Pick <b>${num(data.ranked_ap_matches)}</b></span>` : "",
-    isMonth ? `<span>Average duration <b>${avg}</b></span>` : "",
+    `<span><b>${esc(t(interval === "day" ? "stats.dailyBuckets" : "stats.hourlyBuckets"))}</b></span>`,
+    `<span>${esc(t("stats.totalGames"))} <b>${num(data.total_games)}</b></span>`,
+    isMonth ? `<span>${esc(t("stats.rankedAllPick"))} <b>${num(data.ranked_ap_matches)}</b></span>` : "",
+    isMonth ? `<span>${esc(t("stats.averageDuration"))} <b>${avg}</b></span>` : "",
   ].filter(Boolean).join("");
 
   const hours = (data.buckets || []).map((point) => point.start);
@@ -262,7 +667,7 @@ function renderStats(data) {
   el.chartTotalGames.innerHTML = lineChart(hours, [{
     values: points.map((point) => point.total_games),
     color: SERIES_COLORS[0],
-  }], { zeroBaseline: true, format: (v) => num(v), interval, label: "total games" });
+  }], { zeroBaseline: true, format: (v) => num(v), interval, label: t("stats.totalGamesChart") });
 
   el.durationCard.hidden = !isMonth;
   el.modesCard.hidden = !isMonth;
@@ -272,7 +677,7 @@ function renderStats(data) {
   el.chartAvgDuration.innerHTML = lineChart(hours, [{
     values: points.map((point) => point.average_duration_secs == null ? null : point.average_duration_secs / 60),
     color: SERIES_COLORS[1],
-  }], { zeroBaseline: true, format: (v) => `${num(v, 1)}m`, interval, label: "average duration" });
+  }], { zeroBaseline: true, format: (v) => `${num(v, 1)}m`, interval, label: t("stats.avgDurationChart") });
 
   const modeSeries = (data.mode_series || []).map((mode, index) => ({
     label: modeLabel(mode.lobby_type, mode.game_mode),
@@ -284,7 +689,7 @@ function renderStats(data) {
     zeroBaseline: true,
     format: (v) => `${v.toFixed(1)}%`,
     interval,
-    label: "game mode ratio",
+    label: t("stats.modeRatioChart"),
   });
   el.gameModeLegend.innerHTML = modeSeries.map((series) => `
     <span class="legend-item"><i style="background:${series.color}"></i>
@@ -293,7 +698,7 @@ function renderStats(data) {
   el.gameModeBreakdown.innerHTML = (data.game_modes || []).map((mode) => `
     <div class="mode-row">
       <span class="mode-name">${esc(modeLabel(mode.lobby_type, mode.game_mode))}</span>
-      <span class="mode-games">${num(mode.games)} games</span>
+      <span class="mode-games">${esc(t("stats.gameCount", { games: num(mode.games) }))}</span>
       <b class="mode-share">${(mode.share * 100).toFixed(1)}%</b>
     </div>`).join("");
 
@@ -302,19 +707,28 @@ function renderStats(data) {
     ? state.statsHeroId
     : (heroes[0]?.hero_id ?? null);
   el.statHero.innerHTML = heroes.map((hero) => `
-    <option value="${hero.hero_id}">${esc(hero.localized_name)} · ${(hero.pick_rate * 100).toFixed(1)}% pick · ${(hero.win_rate * 100).toFixed(1)}% WR</option>`).join("");
+    <option value="${hero.hero_id}">${esc(t("stats.heroOption", {
+      name: hero.localized_name,
+      pick: (hero.pick_rate * 100).toFixed(1),
+      win: (hero.win_rate * 100).toFixed(1),
+    }))}</option>`).join("");
   if (selected == null) {
-    el.chartHeroRates.innerHTML = `<p class="muted chart-empty">No hero picks for this period yet.</p>`;
+    el.chartHeroRates.innerHTML = `<p class="muted chart-empty">${esc(t("stats.noHeroPicks"))}</p>`;
     el.heroRateLegend.innerHTML = "";
     return;
   }
   state.statsHeroId = selected;
   el.statHero.value = String(selected);
-  loadHeroStats(selected).catch(showError);
+  if (state.heroStats && state.heroStats.period === state.period && state.heroStats.heroId === selected) {
+    renderHeroStats(state.heroStats.data);
+  } else {
+    loadHeroStats(selected).catch(showError);
+  }
 }
 
 async function loadStats() {
   const data = await api(`/api/stats?period=${state.period}`);
+  state.statsData = data;
   renderStats(data);
 }
 
@@ -322,6 +736,11 @@ async function loadHeroStats(heroId) {
   const period = state.period;
   const data = await api(`/api/stats/heroes/${heroId}?period=${period}`);
   if (state.period !== period || state.statsHeroId !== heroId) return;
+  state.heroStats = { period, heroId, data };
+  renderHeroStats(data);
+}
+
+function renderHeroStats(data) {
   const interval = data.interval || "hour";
   const hours = (data.buckets || []).map((point) => point.start);
   const points = data.buckets || [];
@@ -342,11 +761,11 @@ async function loadHeroStats(heroId) {
     perSeriesScale: true,
     format: (v) => `${v.toFixed(1)}%`,
     interval,
-    label: "hero pick and win rate",
+    label: t("stats.heroPickWinChart"),
   });
   el.heroRateLegend.innerHTML = `
-    <span class="legend-item"><i style="background:${pickColor}"></i>Pick rate <b>of all hero picks</b></span>
-    <span class="legend-item"><i style="background:${winColor}"></i>Win rate</span>`;
+    <span class="legend-item"><i style="background:${pickColor}"></i>${esc(t("stats.pickRate"))} <b>${esc(t("stats.ofAllHeroPicks"))}</b></span>
+    <span class="legend-item"><i style="background:${winColor}"></i>${esc(t("stats.winRate"))}</span>`;
 }
 
 const GRAPH_WIDTH = 1000;
@@ -704,23 +1123,23 @@ function placeGraphTooltip(event, html) {
 function nodeTooltipHtml(node) {
   const pickRate = (Number(node.pick_rate || 0) * 100).toFixed(2);
   const winRate = (Number(node.win_rate || 0) * 100).toFixed(1);
-  const roles = node.roles?.length ? node.roles.slice(0, 3).join(", ") : "";
+  const roles = node.roles?.length ? roleLabels(node.roles.slice(0, 3)).join(", ") : "";
   return `
     <div class="tip-title">#${node.rank} ${esc(node.localized_name)}</div>
-    <div class="tip-line">Rating <b>${num(node.rating)}</b> ±${num(node.rating_se)} · ${deltaHtml(node.delta)}</div>
-    <div class="tip-line">Pick rate <b>${pickRate}%</b> · Win rate <b>${winRate}%</b></div>
-    <div class="tip-line">${num(node.games)} games${roles ? ` · ${esc(roles)}` : ""}</div>
-    <div class="tip-hint">Click to focus relationships</div>`;
+    <div class="tip-line">${esc(t("graph.rating"))} <b>${num(node.rating)}</b> ±${num(node.rating_se)} · ${deltaHtml(node.delta)}</div>
+    <div class="tip-line">${esc(t("graph.pickRate"))} <b>${pickRate}%</b> · ${esc(t("graph.winRate"))} <b>${winRate}%</b></div>
+    <div class="tip-line">${esc(t("graph.games", { count: num(node.games) }))}${roles ? ` · ${esc(roles)}` : ""}</div>
+    <div class="tip-hint">${esc(t("graph.clickToFocus"))}</div>`;
 }
 
 function edgeTooltipHtml(edge, nodeById) {
   const a = nodeById.get(edge.a);
   const b = nodeById.get(edge.b);
   if (!a || !b) return "";
-  const joint = edge.kind === "with" ? "with" : "vs";
+  const joint = edge.kind === "with" ? t("graph.jointWith") : t("graph.jointVs");
   const title = edge.kind === "with"
-    ? (edge.lift >= 0 ? "Plays well with" : "Plays badly with")
-    : "Matchup";
+    ? (edge.lift >= 0 ? t("graph.playsWell") : t("graph.playsBadly"))
+    : t("graph.matchup");
   const observed = Number(edge.observed || 0) * 100;
   const expected = Number(edge.expected || 0) * 100;
   const diff = observed - expected;
@@ -728,16 +1147,22 @@ function edgeTooltipHtml(edge, nodeById) {
   if (edge.kind === "against") {
     const favored = edge.lift >= 0 ? a : b;
     const other = edge.lift >= 0 ? b : a;
-    verdict = `<div class="tip-line">${esc(favored.localized_name)} overperforms vs ${esc(other.localized_name)}</div>`;
+    verdict = `<div class="tip-line">${esc(t("graph.overperforms", {
+      favored: favored.localized_name,
+      other: other.localized_name,
+    }))}</div>`;
   }
   return `
-    <div class="tip-title">${title}</div>
-    <div class="tip-line"><b>${esc(a.localized_name)}</b> ${joint} <b>${esc(b.localized_name)}</b></div>
-    <div class="tip-line">${observed.toFixed(1)}% observed · ${expected.toFixed(1)}% expected</div>
-    <div class="tip-line">Lift <b class="${diff >= 0 ? "delta-up" : "delta-down"}">${diff >= 0 ? "+" : ""}${diff.toFixed(1)} pp</b> · ${num(edge.games)} games</div>
+    <div class="tip-title">${esc(title)}</div>
+    <div class="tip-line"><b>${esc(a.localized_name)}</b> ${esc(joint)} <b>${esc(b.localized_name)}</b></div>
+    <div class="tip-line">${esc(t("graph.observedExpected", {
+      observed: observed.toFixed(1),
+      expected: expected.toFixed(1),
+    }))}</div>
+    <div class="tip-line">${esc(t("graph.lift"))} <b class="${diff >= 0 ? "delta-up" : "delta-down"}">${diff >= 0 ? "+" : ""}${diff.toFixed(1)} ${esc(t("graph.pp"))}</b> · ${esc(t("graph.games", { count: num(edge.games) }))}</div>
     <div class="tip-line">z = <b>${Number(edge.z || 0).toFixed(2)}</b> · ${edge.significant
-      ? `<span class="delta-up">significant</span>`
-      : `<span class="delta-down">not significant</span>`} (FDR 5%)</div>
+      ? `<span class="delta-up">${esc(t("graph.significant"))}</span>`
+      : `<span class="delta-down">${esc(t("graph.notSignificant"))}</span>`} ${esc(t("graph.fdr"))}</div>
     ${verdict}`;
 }
 
@@ -756,10 +1181,16 @@ function renderGraphFocus(node) {
       ${heroIcon(node.icon, "", node.icon_url)}
       <div class="graph-focus-main">
         <div class="hero-name">${esc(node.localized_name)}</div>
-        <div class="hero-sub">#${node.rank} · Rating ${num(node.rating)} ${deltaHtml(node.delta)} · ${winRate}% WR · ${num(node.games)} games</div>
+        <div class="hero-sub">${esc(t("graph.focusLine", {
+          rank: node.rank,
+          rating: num(node.rating),
+          delta: "",
+          win: winRate,
+          games: num(node.games),
+        })).replace("  ", " ")} ${deltaHtml(node.delta)}</div>
       </div>
-      <span class="graph-focus-pick">${pickRate}% pick rate</span>
-      <button class="graph-detail-btn" type="button" data-graph-detail="${node.hero_id}">Hero details</button>
+      <span class="graph-focus-pick">${esc(t("graph.pickRateValue", { rate: pickRate }))}</span>
+      <button class="graph-detail-btn" type="button" data-graph-detail="${node.hero_id}">${esc(t("graph.heroDetails"))}</button>
     </div>`;
   el.graphFocus.querySelector("[data-graph-detail]")?.addEventListener("click", () => {
     openHero(node.hero_id);
@@ -790,35 +1221,35 @@ function renderGraphRelationships(node, edges, nodeById) {
     .filter((item) => item.other);
   const columns = [
     {
-      title: "Good with",
+      title: t("graph.goodWith"),
       items: items.filter((i) => i.edge.kind === "with" && i.lift > 0).sort((a, b) => b.lift - a.lift),
     },
     {
-      title: "Bad with",
+      title: t("graph.badWith"),
       items: items.filter((i) => i.edge.kind === "with" && i.lift < 0).sort((a, b) => a.lift - b.lift),
     },
     {
-      title: "Beats",
+      title: t("graph.beats"),
       items: items.filter((i) => i.edge.kind === "against" && i.lift > 0).sort((a, b) => b.lift - a.lift),
     },
     {
-      title: "Loses to",
+      title: t("graph.losesTo"),
       items: items.filter((i) => i.edge.kind === "against" && i.lift < 0).sort((a, b) => a.lift - b.lift),
     },
   ];
   const columnHtml = (column) => `
     <div class="counter-col">
-      <h3>${column.title}</h3>
+      <h3>${esc(column.title)}</h3>
       ${column.items.length ? column.items.slice(0, 15).map((item) => {
         const pp = (item.observed - item.expected) * 100;
         return `<div class="counter-row graph-rel-row">
           ${heroIcon(item.other.icon, "small", item.other.icon_url)}
           <span class="name">${esc(item.other.localized_name)}</span>
-          <span class="games">${num(item.edge.games)}g</span>
+          <span class="games">${esc(t("detail.gamesShort", { count: num(item.edge.games) }))}</span>
           <span class="rate">${(item.observed * 100).toFixed(1)}%</span>
           <span class="pp ${pp >= 0 ? "delta-up" : "delta-down"}">${pp >= 0 ? "+" : ""}${pp.toFixed(1)}</span>
         </div>`;
-      }).join("") : `<p class="muted">No edges above the min-games filter.</p>`}
+      }).join("") : `<p class="muted">${esc(t("graph.noEdges"))}</p>`}
     </div>`;
   el.graphRelationships.hidden = false;
   el.graphRelationships.innerHTML = `<div class="graph-relations-grid">${columns.map(columnHtml).join("")}</div>`;
@@ -831,8 +1262,8 @@ function renderGraph() {
   const allEdges = data.edges || [];
   hideGraphTooltip();
   if (!nodes.length) {
-    el.graphSummary.innerHTML = `<span>No ratings for this period yet. The collector needs some public ranked matches first.</span>`;
-    el.graphCanvas.innerHTML = `<p class="muted chart-empty">No relationship data for this period yet.</p>`;
+    el.graphSummary.innerHTML = `<span>${esc(t("graph.noRatingsPeriod"))}</span>`;
+    el.graphCanvas.innerHTML = `<p class="muted chart-empty">${esc(t("graph.noRelationshipData"))}</p>`;
     renderGraphFocus(null);
     renderGraphRelationships(null, [], new Map());
     return;
@@ -922,7 +1353,8 @@ function renderGraph() {
     defs.push(`<clipPath id="graph-clip-${node.hero_id}"><circle cx="0" cy="0" r="17"/></clipPath>`);
     const label = String(node.localized_name || `#${node.hero_id}`);
     const shortLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label;
-    nodeMarkup.push(`<g class="${classes.join(" ")}" data-hero="${node.hero_id}"${persistentLabel ? ` data-label="1"` : ""} transform="translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(label)}: rating ${num(node.rating)}">
+    const nodeAria = t("graph.nodeAria", { name: label, rating: num(node.rating) });
+    nodeMarkup.push(`<g class="${classes.join(" ")}" data-hero="${node.hero_id}"${persistentLabel ? ` data-label="1"` : ""} transform="translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(nodeAria)}">
       <circle class="node-hit" r="27"/>
       <circle class="node-disc" r="19"/>
       ${image}
@@ -933,7 +1365,7 @@ function renderGraph() {
     </g>`);
   }
 
-  el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="Hero relationship graph">
+  el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="${esc(t("graph.graphAria"))}">
     <defs>
       <marker id="graph-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/>
@@ -946,17 +1378,20 @@ function renderGraph() {
     <g class="graph-nodes">${nodeMarkup.join("")}</g>
   </svg>`;
 
-  const periodLabel = state.period[0].toUpperCase() + state.period.slice(1);
+  const periodLabel = t(`period.${state.period}`);
   const windowEnd = data.window_end || data.computed_at;
   const windowRange = data.window_start && windowEnd
     ? `<b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b>`
     : "";
   el.graphSummary.innerHTML = [
-    `<span><b>${periodLabel}</b> window${windowRange ? ` · ${windowRange}` : ""}</span>`,
-    `<span><b>${nodes.length}</b> heroes · <b>${visibleEdges.length}</b> edges shown</span>`,
+    `<span><b>${esc(periodLabel)}</b> ${esc(t("graph.window"))}${windowRange ? ` · ${windowRange}` : ""}</span>`,
+    `<span>${t("graph.summaryEdges", {
+      nodes: `<b>${nodes.length}</b>`,
+      edges: `<b>${visibleEdges.length}</b>`,
+    })}</span>`,
     `<span>${focusNode
-      ? `Focused on <b>${esc(focusNode.localized_name)}</b> · strongest good and bad edges shown`
-      : "Top best and worst edge per hero · click a node to focus"}</span>`,
+      ? t("graph.focusedOn", { name: `<b>${esc(focusNode.localized_name)}</b>` })
+      : esc(t("graph.unfocused"))}</span>`,
   ].join("");
 
   renderGraphFocus(focusNode);
@@ -1034,23 +1469,23 @@ function attachGraphEvents(visibleEdges, nodeById) {
 }
 
 function renderMeta(data) {
-  const patch = data.patch ? `<span>Patch <b>${esc(data.patch)}</b></span>` : "";
+  const patch = data.patch ? `<span>${esc(t("meta.patch"))} <b>${esc(data.patch)}</b></span>` : "";
   const adv = Number(data.radiant_advantage || 0);
   const windowEnd = data.window_end || data.computed_at;
   const windowRange = data.window_start && windowEnd
     ? `<b>${formatTime(data.window_start)}</b> → <b>${formatTime(windowEnd)}</b>`
     : "";
-  const periodLabel = state.period[0].toUpperCase() + state.period.slice(1);
+  const periodLabel = t(`period.${state.period}`);
   el.meta.innerHTML = [
-    `<span>Computed <b>${formatTime(data.computed_at)}</b></span>`,
-    `<span>Sample <b>${num(data.matches)}</b> matches</span>`,
-    `<span>Radiant edge <b>${adv >= 0 ? "+" : ""}${adv.toFixed(0)}</b></span>`,
+    `<span>${esc(t("meta.computed"))} <b>${formatTime(data.computed_at)}</b></span>`,
+    `<span>${esc(t("meta.sample"))} <b>${num(data.matches)}</b> ${esc(t("meta.matches"))}</span>`,
+    `<span>${esc(t("meta.radiantEdge"))} <b>${adv >= 0 ? "+" : ""}${adv.toFixed(0)}</b></span>`,
     patch,
   ].filter(Boolean).join("");
   el.summary.innerHTML = [
-    `<span><b>${periodLabel}</b> window${windowRange ? ` · ${windowRange}` : ""}</span>`,
-    `<span>Ratings from Bradley–Terry over cross-team hero pairs</span>`,
-    data.converged === false ? `<span class="delta-down">last fit did not fully converge</span>` : "",
+    `<span><b>${esc(periodLabel)}</b> ${esc(t("graph.window"))}${windowRange ? ` · ${windowRange}` : ""}</span>`,
+    `<span>${esc(t("meta.ratingsMethod"))}</span>`,
+    data.converged === false ? `<span class="delta-down">${esc(t("meta.notConverged"))}</span>` : "",
   ].filter(Boolean).join("");
 }
 
@@ -1068,7 +1503,7 @@ function renderLeaderboard() {
   const heroes = filteredHeroes();
   if (!heroes.length) {
     el.heroRows.innerHTML = `<tr><td colspan="7" class="muted" style="padding:28px 16px">
-      No ratings for this period yet. The collector needs some public ranked matches first.
+      ${esc(t("leaderboard.noRatings"))}
     </td></tr>`;
     return;
   }
@@ -1083,7 +1518,7 @@ function renderLeaderboard() {
           ${heroIcon(hero.icon, "", hero.icon_url)}
           <div>
             <div class="hero-name">${esc(hero.localized_name || `#${hero.hero_id}`)}</div>
-            <div class="hero-sub">${esc(hero.primary_attr || "")}${hero.roles?.length ? ` · ${esc(hero.roles.slice(0, 2).join(", "))}` : ""}</div>
+            <div class="hero-sub">${esc(attrLabel(hero.primary_attr))}${hero.roles?.length ? ` · ${esc(roleLabels(hero.roles.slice(0, 2)).join(", "))}` : ""}</div>
           </div>
         </div>
       </td>
@@ -1125,7 +1560,7 @@ function detailHtml(detail) {
       ${heroIcon(hero.icon, "", hero.icon_url)}
       <div>
         <h2>${esc(hero.localized_name || `#${hero.hero_id}`)}</h2>
-        <div class="sub">${esc(hero.attack_type || "")} ${hero.primary_attr ? `· ${esc(hero.primary_attr)}` : ""} ${hero.roles?.length ? `· ${esc(hero.roles.join(", "))}` : ""}</div>
+        <div class="sub">${esc(attackTypeLabel(hero.attack_type))} ${hero.primary_attr ? `· ${esc(attrLabel(hero.primary_attr))}` : ""} ${hero.roles?.length ? `· ${esc(roleLabels(hero.roles).join(", "))}` : ""}</div>
       </div>
       <div class="big-rating">
         <div class="rating">${num(hero.rating)}</div>
@@ -1133,14 +1568,14 @@ function detailHtml(detail) {
       </div>
     </div>
     <div class="detail-stats">
-      <span><b>${num(hero.games)}</b> games</span>
-      <span><b>${winRate.toFixed(1)}%</b> win rate</span>
-      <span><b>${num(hero.wins)}</b> wins</span>
+      <span>${esc(t("graph.games", { count: num(hero.games) }))}</span>
+      <span><b>${esc(t("detail.winRate", { rate: winRate.toFixed(1) }))}</b></span>
+      <span>${esc(t("detail.wins", { count: num(hero.wins) }))}</span>
       <span>${detail.window_start && detail.window_end
-        ? `<b>${formatTime(detail.window_start)} → ${formatTime(detail.window_end)}</b> window`
-        : `<b>${esc(state.period)}</b> window`}</span>
+        ? `<b>${formatTime(detail.window_start)} → ${formatTime(detail.window_end)}</b> ${esc(t("detail.window"))}`
+        : `<b>${esc(t("period." + state.period))}</b> ${esc(t("detail.window"))}`}</span>
     </div>
-    <h3 class="section">Rating history</h3>
+    <h3 class="section">${esc(t("detail.ratingHistory"))}</h3>
     ${ratingChart(detail.history)}
     ${counterColumns(detail.beats, detail.loses_to)}
   `;
@@ -1148,7 +1583,7 @@ function detailHtml(detail) {
 
 function ratingChart(history) {
   if (!history || history.length < 2) {
-    return `<p class="muted">Not enough rating history yet.</p>`;
+    return `<p class="muted">${esc(t("detail.notEnoughHistory"))}</p>`;
   }
   const width = 680;
   const height = 160;
@@ -1161,7 +1596,7 @@ function ratingChart(history) {
   const y = (value) => pad + (1 - (value - min) / (max - min)) * (height - pad * 2);
   const points = history.map((point, index) => `${x(index).toFixed(1)},${y(point.rating).toFixed(1)}`).join(" ");
   const area = `${pad},${height - pad} ${points} ${width - pad},${height - pad}`;
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Rating history">
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(t("detail.chartAria"))}">
     <defs>
       <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="#5eead4" stop-opacity=".28"/>
@@ -1171,29 +1606,34 @@ function ratingChart(history) {
     <polygon points="${area}" fill="url(#fill)"/>
     <polyline points="${points}" fill="none" stroke="#5eead4" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
   </svg>
-  <div class="chart-note">Last ${history.length} snapshots · ${num(min)}–${num(max)} rating</div>`;
+  <div class="chart-note">${esc(t("detail.chartNote", {
+    count: history.length,
+    min: num(min),
+    max: num(max),
+  }))}</div>`;
 }
 
 function counterColumns(beats, losesTo) {
   const column = (title, counters) => `
     <div class="counter-col">
-      <h3>${title}</h3>
+      <h3>${esc(title)}</h3>
       ${counters.length ? counters.map((counter) => `
         <div class="counter-row">
           ${heroIcon(counter.icon, "small", counter.icon_url)}
           <span class="name">${esc(counter.localized_name)}</span>
-          <span class="games">${num(counter.games)}g</span>
+          <span class="games">${esc(t("detail.gamesShort", { count: num(counter.games) }))}</span>
           <span class="rate">${(Number(counter.win_rate) * 100).toFixed(1)}%</span>
-        </div>`).join("") : `<p class="muted">Not enough games yet.</p>`}
+        </div>`).join("") : `<p class="muted">${esc(t("detail.notEnoughGames"))}</p>`}
     </div>`;
   return `<div class="counter-grid">
-    ${column("Beats", beats)}
-    ${column("Loses to", losesTo)}
+    ${column(t("detail.beats"), beats)}
+    ${column(t("detail.losesTo"), losesTo)}
   </div>`;
 }
 
 function closeModal() {
   el.modal.hidden = true;
+  state.detail = null;
   document.body.style.overflow = "";
   const target = state.lastFocused;
   state.lastFocused = null;
@@ -1238,6 +1678,37 @@ function setPeriod(period) {
   refresh();
 }
 
+function updateLanguageToggle() {
+  el.languageToggle.querySelectorAll("[data-language]").forEach((button) => {
+    const active = button.dataset.language === state.language;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+}
+
+function setLanguage(language) {
+  if (!TRANSLATIONS[language]) return;
+  state.language = language;
+  try {
+    localStorage.setItem("truesight.language", language);
+  } catch { /* ignore storage errors */ }
+  updateLanguageToggle();
+  applyStaticTranslations();
+  if (state.metaData) {
+    renderMeta(state.metaData);
+    renderLeaderboard();
+  }
+  if (state.graph) renderGraph();
+  if (state.statsData) renderStats(state.statsData);
+  if (state.detail && !el.modal.hidden) {
+    el.modalBody.innerHTML = detailHtml(state.detail);
+  }
+}
+
+updateLanguageToggle();
+el.languageToggle.querySelectorAll("[data-language]").forEach((button) => {
+  button.addEventListener("click", () => setLanguage(button.dataset.language));
+});
 document.querySelectorAll("#views .view-tab").forEach((tab) => {
   tab.addEventListener("click", () => setView(tab.dataset.view));
 });
@@ -1278,6 +1749,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+applyStaticTranslations();
 refresh();
 setInterval(() => {
   if (!document.hidden) refresh();
