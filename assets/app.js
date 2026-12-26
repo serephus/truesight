@@ -132,11 +132,6 @@ const TRANSLATIONS = {
     "graph.focusLine": "#{rank} · Rating {rating} {delta} · {win}% WR · {games} games",
     "graph.pickRateValue": "{rate}% pick rate",
     "graph.heroDetails": "Hero details",
-    "graph.goodWith": "Good with",
-    "graph.badWith": "Bad with",
-    "graph.beats": "Beats",
-    "graph.losesTo": "Loses to",
-    "graph.noEdges": "No edges above the min-games filter.",
     "graph.window": "window",
     "graph.summaryEdges": "{nodes} heroes · {edges} edges shown",
     "graph.focusedOn": "Focused on {name} · strongest good and bad edges shown",
@@ -310,11 +305,6 @@ const TRANSLATIONS = {
     "graph.focusLine": "#{rank} · 评分 {rating} {delta} · 胜率 {win}% · {games} 场",
     "graph.pickRateValue": "{rate}% 选取率",
     "graph.heroDetails": "英雄详情",
-    "graph.goodWith": "好搭档",
-    "graph.badWith": "差搭档",
-    "graph.beats": "克制",
-    "graph.losesTo": "被克制",
-    "graph.noEdges": "没有超过最少场次筛选的连线。",
     "graph.window": "窗口",
     "graph.summaryEdges": "{nodes} 名英雄 · 显示 {edges} 条连线",
     "graph.focusedOn": "聚焦 {name} · 显示最强的好/差关系",
@@ -456,7 +446,6 @@ const el = {
   graphCanvas: $("graph-canvas"),
   graphTooltip: $("graph-tooltip"),
   graphFocus: $("graph-focus"),
-  graphRelationships: $("graph-relationships"),
   graphRefresh: $("graph-refresh"),
   graphReset: $("graph-reset"),
   statsSummary: $("stats-summary"),
@@ -1349,64 +1338,6 @@ function renderGraphFocus(node) {
   });
 }
 
-function renderGraphRelationships(node, edges, nodeById) {
-  if (!node) {
-    el.graphRelationships.hidden = true;
-    el.graphRelationships.innerHTML = "";
-    return;
-  }
-  const focusId = node.hero_id;
-  const items = edges
-    .filter((edge) => edge.a === focusId || edge.b === focusId)
-    .map((edge) => {
-      const isA = edge.a === focusId;
-      const otherId = isA ? edge.b : edge.a;
-      const sign = edge.kind === "against" && !isA ? -1 : 1;
-      return {
-        edge,
-        other: nodeById.get(otherId),
-        lift: edge.lift * sign,
-        observed: edge.kind === "against" && !isA ? 1 - edge.observed : edge.observed,
-        expected: edge.kind === "against" && !isA ? 1 - edge.expected : edge.expected,
-      };
-    })
-    .filter((item) => item.other);
-  const columns = [
-    {
-      title: t("graph.goodWith"),
-      items: items.filter((i) => i.edge.kind === "with" && i.lift > 0).sort((a, b) => b.lift - a.lift),
-    },
-    {
-      title: t("graph.badWith"),
-      items: items.filter((i) => i.edge.kind === "with" && i.lift < 0).sort((a, b) => a.lift - b.lift),
-    },
-    {
-      title: t("graph.beats"),
-      items: items.filter((i) => i.edge.kind === "against" && i.lift > 0).sort((a, b) => b.lift - a.lift),
-    },
-    {
-      title: t("graph.losesTo"),
-      items: items.filter((i) => i.edge.kind === "against" && i.lift < 0).sort((a, b) => a.lift - b.lift),
-    },
-  ];
-  const columnHtml = (column) => `
-    <div class="counter-col">
-      <h3>${esc(column.title)}</h3>
-      ${column.items.length ? column.items.slice(0, 15).map((item) => {
-        const pp = (item.observed - item.expected) * 100;
-        return `<div class="counter-row graph-rel-row">
-          ${heroIcon(item.other.icon, "small", item.other.icon_url)}
-          <span class="name">${esc(heroDisplayName(item.other))}</span>
-          <span class="games">${esc(t("detail.gamesShort", { count: num(item.edge.games) }))}</span>
-          <span class="rate">${(item.observed * 100).toFixed(1)}%</span>
-          <span class="pp ${pp >= 0 ? "delta-up" : "delta-down"}">${pp >= 0 ? "+" : ""}${pp.toFixed(1)}</span>
-        </div>`;
-      }).join("") : `<p class="muted">${esc(t("graph.noEdges"))}</p>`}
-    </div>`;
-  el.graphRelationships.hidden = false;
-  el.graphRelationships.innerHTML = `<div class="graph-relations-grid">${columns.map(columnHtml).join("")}</div>`;
-}
-
 function renderGraph() {
   const data = state.graph;
   if (!data) return;
@@ -1417,7 +1348,6 @@ function renderGraph() {
     el.graphSummary.innerHTML = `<span>${esc(t("graph.noRatingsPeriod"))}</span>`;
     el.graphCanvas.innerHTML = `<p class="muted chart-empty">${esc(t("graph.noRelationshipData"))}</p>`;
     renderGraphFocus(null);
-    renderGraphRelationships(null, [], new Map());
     return;
   }
   const nodeById = new Map(nodes.map((node) => [node.hero_id, node]));
@@ -1570,8 +1500,6 @@ function renderGraph() {
   ].join("");
 
   renderGraphFocus(focusNode);
-  const relationshipEdges = allEdges.filter((edge) => edge.significant);
-  renderGraphRelationships(focusNode, relationshipEdges, nodeById);
   attachGraphEvents(visibleEdges, nodeById);
 }
 
