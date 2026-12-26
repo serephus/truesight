@@ -475,11 +475,11 @@ function separateGraphNodes(positions, minDistance) {
   }
 }
 
-function layoutGraph(nodes, edges) {
+function layoutGraph(nodes, edges, significantEdges = edges) {
   if (!nodes.length) return;
   const positions = nodes.map((node) => {
     const pos = state.graphPositions.get(node.hero_id) || { x: GRAPH_WIDTH / 2, y: GRAPH_HEIGHT / 2 };
-    return { id: node.hero_id, x: pos.x, y: pos.y, pickRate: Number(node.pick_rate || 0) };
+    return { id: node.hero_id, x: pos.x, y: pos.y };
   });
   const indexById = new Map(positions.map((pos, index) => [pos.id, index]));
   const edgePairs = edges
@@ -504,7 +504,7 @@ function layoutGraph(nodes, edges) {
         }
         const ux = dx / dist;
         const uy = dy / dist;
-        const repulsion = (k * k / dist) * 0.55;
+        const repulsion = (k * k / dist) * 0.3;
         dispX[i] += ux * repulsion;
         dispY[i] += uy * repulsion;
         dispX[j] -= ux * repulsion;
@@ -525,7 +525,7 @@ function layoutGraph(nodes, edges) {
       if (dist < 0.01) continue;
       const ux = dx / dist;
       const uy = dy / dist;
-      const attraction = ((dist * dist) / k) * 0.65;
+      const attraction = ((dist * dist) / k) * 2.0;
       dispX[a] += ux * attraction;
       dispY[a] += uy * attraction;
       dispX[b] -= ux * attraction;
@@ -547,31 +547,117 @@ function layoutGraph(nodes, edges) {
     }
   }
 
-  // Keep the packed layout but assign the smallest radii to the most-picked heroes.
-  const centerX = width / 2;
-  const centerY = height / 2;
-  const radii = positions
-    .map((pos) => Math.hypot(pos.x - centerX, pos.y - centerY))
-    .sort((a, b) => a - b);
-  const angles = new Map(positions.map((pos) => {
-    const dx = pos.x - centerX;
-    const dy = pos.y - centerY;
-    const angle = Math.hypot(dx, dy) > 0.01
-      ? Math.atan2(dy, dx)
-      : (pos.id * 2.399963229728653) % (2 * Math.PI);
-    return [pos.id, angle];
-  }));
-  const byPickRate = positions.slice().sort((a, b) => b.pickRate - a.pickRate || a.id - b.id);
-  byPickRate.forEach((pos, index) => {
-    const radius = radii[index];
-    const angle = angles.get(pos.id);
-    pos.x = clamp(centerX + Math.cos(angle) * radius, GRAPH_CANVAS_MARGIN, width - GRAPH_CANVAS_MARGIN);
-    pos.y = clamp(centerY + Math.sin(angle) * radius, GRAPH_CANVAS_MARGIN, height - GRAPH_CANVAS_MARGIN);
-  });
   separateGraphNodes(positions, GRAPH_MIN_NODE_DISTANCE);
-  for (const pos of positions) {
+  const assigned = assignGraphSlots(nodes, positions, edges, significantEdges);
+  for (const pos of assigned) {
     state.graphPositions.set(pos.id, { x: pos.x, y: pos.y });
   }
+}
+
+function assignGraphSlots(nodes, positions, visibleEdges, significantEdges) {
+  const count = positions.length;
+  if (count < 2) {
+    return positions.map((pos) => ({ id: pos.id, x: pos.x, y: pos.y }));
+  }
+  const centerX = GRAPH_WIDTH / 2;
+  const centerY = GRAPH_HEIGHT / 2;
+  const slots = positions.map((pos) => ({ x: pos.x, y: pos.y }));
+  const slotOf = new Map();
+  const nodeAt = positions.map((pos, index) => {
+    slotOf.set(pos.id, index);
+    return pos.id;
+  });
+  const radiusOrder = slots
+    .map((slot, index) => ({ index, radius: Math.hypot(slot.x - centerX, slot.y - centerY) }))
+    .sort((a, b) => a.radius - b.radius);
+  const radiusRank = new Array(count);
+  radiusOrder.forEach((entry, rank) => {
+    radiusRank[entry.index] = rank;
+  });
+  const pickOrder = nodes
+    .slice()
+    .sort((a, b) => Number(b.pick_rate || 0) - Number(a.pick_rate || 0) || a.hero_id - b.hero_id);
+  const pickRank = new Map(pickOrder.map((node, rank) => [node.hero_id, rank]));
+
+  const edgeWeights = new Map();
+  const addEdgeWeight = (a, b, weight) => {
+    if (a === b || !slotOf.has(a) || !slotOf.has(b) || weight <= 0) return;
+    const key = a < b ? a * 65536 + b : b * 65536 + a;
+    edgeWeights.set(key, (edgeWeights.get(key) || 0) + weight);
+  };
+  for (const edge of significantEdges) addEdgeWeight(edge.a, edge.b, 0.2);
+  for (const edge of visibleEdges) addEdgeWeight(edge.a, edge.b, 1);
+  const adjacency = new Map(nodeAt.map((id) => [id, []]));
+  for (const [key, weight] of edgeWeights) {
+    const a = Math.floor(key / 65536);
+    const b = key % 65536;
+    adjacency.get(a).push([b, weight]);
+    adjacency.get(b).push([a, weight]);
+  }
+  const distance = (slotA, slotB) => Math.hypot(
+    slots[slotA].x - slots[slotB].x,
+    slots[slotA].y - slots[slotB].y,
+  );
+  const centerCost = (nodeId, slotIndex) => {
+    const rank = pickRank.get(nodeId);
+    if (rank == null) return 0;
+    const diff = radiusRank[slotIndex] - rank;
+    return (10 * diff * diff) / count;
+  };
+  let cost = 0;
+  for (const [key, weight] of edgeWeights) {
+    const a = Math.floor(key / 65536);
+    const b = key % 65536;
+    cost += weight * distance(slotOf.get(a), slotOf.get(b));
+  }
+  for (const id of nodeAt) cost += centerCost(id, slotOf.get(id));
+
+  const deltaSwap = (nodeU, nodeV) => {
+    const slotU = slotOf.get(nodeU);
+    const slotV = slotOf.get(nodeV);
+    let delta = 0;
+    for (const [neighbor, weight] of adjacency.get(nodeU)) {
+      if (neighbor === nodeV) continue;
+      const neighborSlot = slotOf.get(neighbor);
+      delta += weight * (distance(slotV, neighborSlot) - distance(slotU, neighborSlot));
+    }
+    for (const [neighbor, weight] of adjacency.get(nodeV)) {
+      if (neighbor === nodeU) continue;
+      const neighborSlot = slotOf.get(neighbor);
+      delta += weight * (distance(slotU, neighborSlot) - distance(slotV, neighborSlot));
+    }
+    delta += centerCost(nodeU, slotV) + centerCost(nodeV, slotU)
+      - centerCost(nodeU, slotU) - centerCost(nodeV, slotV);
+    return delta;
+  };
+
+  for (let pass = 0; pass < 12; pass += 1) {
+    let improved = false;
+    for (let a = 0; a < count; a += 1) {
+      for (let b = a + 1; b < count; b += 1) {
+        const nodeU = nodeAt[a];
+        const nodeV = nodeAt[b];
+        const delta = deltaSwap(nodeU, nodeV);
+        if (delta < -1e-9) {
+          const slotU = slotOf.get(nodeU);
+          const slotV = slotOf.get(nodeV);
+          slotOf.set(nodeU, slotV);
+          slotOf.set(nodeV, slotU);
+          nodeAt[slotU] = nodeV;
+          nodeAt[slotV] = nodeU;
+          cost += delta;
+          improved = true;
+        }
+      }
+    }
+    if (!improved) break;
+  }
+
+  return nodeAt.map((nodeId, slotIndex) => ({
+    id: nodeId,
+    x: slots[slotIndex].x,
+    y: slots[slotIndex].y,
+  }));
 }
 
 async function loadGraph() {
@@ -585,7 +671,12 @@ async function loadGraph() {
     state.graphFocus = null;
   }
   ensureGraphPositions(nodes);
-  layoutGraph(nodes, selectGraphEdges(data.edges || [], null, "both"));
+  const allEdges = data.edges || [];
+  layoutGraph(
+    nodes,
+    selectGraphEdges(allEdges, null, "both"),
+    allEdges.filter((edge) => edge.significant),
+  );
   renderGraph();
 }
 

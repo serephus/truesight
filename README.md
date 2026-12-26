@@ -109,7 +109,8 @@ The UI is embedded in the binary and has three tabs:
   panel lists its best and worst partners and counters. Only edges with at
   least 100 games are considered, and only statistically significant edges are
   drawn: a two-sided binomial z-test against expected win rate, guarded by
-  Benjamini–Hochberg at a 5% false discovery rate.
+  Benjamini–Hochberg at a 5% false discovery rate. The layout pulls connected
+  heroes together while keeping higher-pick-rate heroes closer to the center.
 - **Game stats** — day or month view of games, duration, mode share, and hero
   pick/win rates. In-progress buckets are excluded so charts only show complete
   hours or days.
