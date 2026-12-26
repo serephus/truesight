@@ -820,6 +820,7 @@ function renderHeroStats(data) {
 const GRAPH_WIDTH = 1000;
 const GRAPH_HEIGHT = 680;
 const GRAPH_NODE_RADIUS = 19;
+const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
 const GRAPH_CANVAS_MARGIN = 30;
 
@@ -1365,11 +1366,15 @@ function renderGraph() {
     const ux = dx / length;
     const uy = dy / length;
     const startPad = GRAPH_NODE_RADIUS + 4;
-    const endPad = GRAPH_NODE_RADIUS + (edge.kind === "against" ? 7 : 4);
+    const hasArrow = edge.kind === "against";
+    const endPad = GRAPH_NODE_RADIUS + (hasArrow ? GRAPH_ARROW_LENGTH + 4 : 4);
+    const hitEndPad = GRAPH_NODE_RADIUS + 4;
     const x1 = (from.x + ux * startPad).toFixed(1);
     const y1 = (from.y + uy * startPad).toFixed(1);
     const x2 = (to.x - ux * endPad).toFixed(1);
     const y2 = (to.y - uy * endPad).toFixed(1);
+    const hitX2 = (to.x - ux * hitEndPad).toFixed(1);
+    const hitY2 = (to.y - uy * hitEndPad).toFixed(1);
     const strength = edgeStrength(edge);
     const normalized = strengthSpread > 1e-9
       ? clamp((strength - minStrength) / strengthSpread, 0, 1)
@@ -1381,9 +1386,9 @@ function renderGraph() {
     const color = edge.kind === "with"
       ? (edge.lift >= 0 ? "#4ade80" : "#fb7185")
       : "#38bdf8";
-    const marker = edge.kind === "against" ? ` marker-end="url(#graph-arrow)"` : "";
+    const marker = hasArrow ? ` marker-end="url(#graph-arrow)"` : "";
     edgeLines.push(`<line class="graph-edge" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width.toFixed(2)}" stroke-opacity="${opacity}"${marker} stroke-linecap="round"/>`);
-    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="${Math.max(16, width + 10).toFixed(1)}"/>`);
+    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${hitX2}" y2="${hitY2}" stroke="transparent" stroke-width="${Math.max(16, width + 10).toFixed(1)}"/>`);
   });
 
   const defs = [];
@@ -1424,7 +1429,7 @@ function renderGraph() {
 
   el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="${esc(t("graph.graphAria"))}">
     <defs>
-      <marker id="graph-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <marker id="graph-arrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="${GRAPH_ARROW_LENGTH}" markerHeight="${GRAPH_ARROW_LENGTH}" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/>
       </marker>
       ${defs.join("")}
