@@ -10,8 +10,13 @@
   <header class="topbar">
     <div class="brand">
       <span class="mark">◈</span>
-      <span>Truth<em>sight</em></span>
+      <span class="brand-word"><span data-i18n="app.brandPrimary">Truth</span><em data-i18n="app.brandAccent">sight</em></span>
     </div>
+    <nav class="view-tabs" id="views" aria-label="Views" data-i18n-aria-label="app.viewsAria">
+      <button class="view-tab active" type="button" data-view="strength" data-i18n="app.navStrength">Hero strength</button>
+      <button class="view-tab" type="button" data-view="graph" data-i18n="app.navGraph">Hero relationships</button>
+      <button class="view-tab" type="button" data-view="stats" data-i18n="app.navStats">Game stats</button>
+    </nav>
     <div class="topbar-right">
       <div class="meta" id="meta">
         <span class="muted" data-i18n="app.loadingRatings">Loading ratings…</span>
@@ -22,12 +27,6 @@
       </div>
     </div>
   </header>
-
-  <nav class="view-tabs" id="views" aria-label="Views" data-i18n-aria-label="app.viewsAria">
-    <button class="view-tab active" type="button" data-view="strength" data-i18n="app.navStrength">Hero strength</button>
-    <button class="view-tab" type="button" data-view="graph" data-i18n="app.navGraph">Hero relationships</button>
-    <button class="view-tab" type="button" data-view="stats" data-i18n="app.navStats">Game stats</button>
-  </nav>
 
   <nav class="toolbar">
     <span class="toolbar-label" data-i18n="app.periodLabel">Period</span>
@@ -74,13 +73,16 @@
             <button class="tab" type="button" data-kind="with" data-i18n="app.graphWith">Synergy</button>
             <button class="tab" type="button" data-kind="against" data-i18n="app.graphAgainst">Matchups</button>
           </div>
+          <button id="graph-refresh" class="graph-reset" type="button" data-i18n="app.graphRefresh">Refresh</button>
           <button id="graph-reset" class="graph-reset" type="button" hidden data-i18n="app.graphReset">Clear focus</button>
           <div class="graph-legend">
             <span class="legend-item"><i class="legend-ring"></i><span data-i18n="app.graphLegendRing">Ring: rating</span></span>
-            <span class="legend-item"><i class="legend-arc"></i><span data-i18n="app.graphLegendArc">Arc: pick rate</span></span>
-            <span class="legend-item"><i style="background:#4ade80"></i><span data-i18n="app.graphLegendGood">Plays well with</span></span>
-            <span class="legend-item"><i style="background:#fb7185"></i><span data-i18n="app.graphLegendBad">Plays badly with</span></span>
-            <span class="legend-item"><i style="background:#38bdf8"></i><span data-i18n="app.graphLegendMatchup">Matchup (arrow favors source)</span></span>
+            <span class="legend-item"><i class="legend-size"></i><span data-i18n="app.graphLegendArc">Avatar size: pick rate</span></span>
+            <span class="legend-item"><i style="background:#62c787"></i><span data-i18n="app.graphLegendGood">Good synergy</span></span>
+            <span class="legend-item"><i style="background:#e06a63"></i><span data-i18n="app.graphLegendBad">Bad synergy</span></span>
+            <span class="legend-item"><i style="background:#aab3bd"></i><span data-i18n="app.graphLegendNeutral">Neutral</span></span>
+            <span class="legend-item"><i style="background:#56a8e8"></i><span data-i18n="app.graphLegendGoodMatchup">Good matchup</span></span>
+            <span class="legend-item"><i style="background:#a98cf2"></i><span data-i18n="app.graphLegendBadMatchup">Bad matchup</span></span>
             <span class="legend-item"><i class="legend-width"></i><span data-i18n="app.graphLegendWidth">Thicker: stronger relationship</span></span>
           </div>
         </div>

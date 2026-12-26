@@ -1,0 +1,885 @@
+//! Embedded hero avatar assets downloaded from Valve's public Steam CDN.
+//!
+//! Generated from `assets/hero-icons` and `assets/hero-portraits`; keep in sync
+//! when heroes are added to the built-in metadata.
+
+pub static HERO_ICONS: &[(&str, &[u8])] = &[
+    (
+        "abaddon",
+        include_bytes!("../assets/hero-icons/abaddon.png"),
+    ),
+    (
+        "abyssal_underlord",
+        include_bytes!("../assets/hero-icons/abyssal_underlord.png"),
+    ),
+    (
+        "alchemist",
+        include_bytes!("../assets/hero-icons/alchemist.png"),
+    ),
+    (
+        "ancient_apparition",
+        include_bytes!("../assets/hero-icons/ancient_apparition.png"),
+    ),
+    (
+        "antimage",
+        include_bytes!("../assets/hero-icons/antimage.png"),
+    ),
+    (
+        "arc_warden",
+        include_bytes!("../assets/hero-icons/arc_warden.png"),
+    ),
+    ("axe", include_bytes!("../assets/hero-icons/axe.png")),
+    ("bane", include_bytes!("../assets/hero-icons/bane.png")),
+    (
+        "batrider",
+        include_bytes!("../assets/hero-icons/batrider.png"),
+    ),
+    (
+        "beastmaster",
+        include_bytes!("../assets/hero-icons/beastmaster.png"),
+    ),
+    ("bex", include_bytes!("../assets/hero-icons/bex.png")),
+    (
+        "bloodseeker",
+        include_bytes!("../assets/hero-icons/bloodseeker.png"),
+    ),
+    (
+        "bounty_hunter",
+        include_bytes!("../assets/hero-icons/bounty_hunter.png"),
+    ),
+    (
+        "brewmaster",
+        include_bytes!("../assets/hero-icons/brewmaster.png"),
+    ),
+    (
+        "bristleback",
+        include_bytes!("../assets/hero-icons/bristleback.png"),
+    ),
+    (
+        "broodmother",
+        include_bytes!("../assets/hero-icons/broodmother.png"),
+    ),
+    (
+        "centaur",
+        include_bytes!("../assets/hero-icons/centaur.png"),
+    ),
+    (
+        "chaos_knight",
+        include_bytes!("../assets/hero-icons/chaos_knight.png"),
+    ),
+    ("chen", include_bytes!("../assets/hero-icons/chen.png")),
+    ("clinkz", include_bytes!("../assets/hero-icons/clinkz.png")),
+    (
+        "crystal_maiden",
+        include_bytes!("../assets/hero-icons/crystal_maiden.png"),
+    ),
+    (
+        "dark_seer",
+        include_bytes!("../assets/hero-icons/dark_seer.png"),
+    ),
+    (
+        "dark_willow",
+        include_bytes!("../assets/hero-icons/dark_willow.png"),
+    ),
+    (
+        "dawnbreaker",
+        include_bytes!("../assets/hero-icons/dawnbreaker.png"),
+    ),
+    ("dazzle", include_bytes!("../assets/hero-icons/dazzle.png")),
+    (
+        "death_prophet",
+        include_bytes!("../assets/hero-icons/death_prophet.png"),
+    ),
+    (
+        "disruptor",
+        include_bytes!("../assets/hero-icons/disruptor.png"),
+    ),
+    (
+        "doom_bringer",
+        include_bytes!("../assets/hero-icons/doom_bringer.png"),
+    ),
+    (
+        "dragon_knight",
+        include_bytes!("../assets/hero-icons/dragon_knight.png"),
+    ),
+    (
+        "drow_ranger",
+        include_bytes!("../assets/hero-icons/drow_ranger.png"),
+    ),
+    (
+        "earth_spirit",
+        include_bytes!("../assets/hero-icons/earth_spirit.png"),
+    ),
+    (
+        "earthshaker",
+        include_bytes!("../assets/hero-icons/earthshaker.png"),
+    ),
+    (
+        "elder_titan",
+        include_bytes!("../assets/hero-icons/elder_titan.png"),
+    ),
+    (
+        "ember_spirit",
+        include_bytes!("../assets/hero-icons/ember_spirit.png"),
+    ),
+    (
+        "enchantress",
+        include_bytes!("../assets/hero-icons/enchantress.png"),
+    ),
+    ("enigma", include_bytes!("../assets/hero-icons/enigma.png")),
+    (
+        "faceless_void",
+        include_bytes!("../assets/hero-icons/faceless_void.png"),
+    ),
+    ("furion", include_bytes!("../assets/hero-icons/furion.png")),
+    (
+        "grimstroke",
+        include_bytes!("../assets/hero-icons/grimstroke.png"),
+    ),
+    (
+        "gyrocopter",
+        include_bytes!("../assets/hero-icons/gyrocopter.png"),
+    ),
+    (
+        "hoodwink",
+        include_bytes!("../assets/hero-icons/hoodwink.png"),
+    ),
+    ("huskar", include_bytes!("../assets/hero-icons/huskar.png")),
+    (
+        "invoker",
+        include_bytes!("../assets/hero-icons/invoker.png"),
+    ),
+    ("jakiro", include_bytes!("../assets/hero-icons/jakiro.png")),
+    (
+        "juggernaut",
+        include_bytes!("../assets/hero-icons/juggernaut.png"),
+    ),
+    (
+        "keeper_of_the_light",
+        include_bytes!("../assets/hero-icons/keeper_of_the_light.png"),
+    ),
+    ("kez", include_bytes!("../assets/hero-icons/kez.png")),
+    ("kunkka", include_bytes!("../assets/hero-icons/kunkka.png")),
+    ("largo", include_bytes!("../assets/hero-icons/largo.png")),
+    (
+        "legion_commander",
+        include_bytes!("../assets/hero-icons/legion_commander.png"),
+    ),
+    (
+        "leshrac",
+        include_bytes!("../assets/hero-icons/leshrac.png"),
+    ),
+    ("lich", include_bytes!("../assets/hero-icons/lich.png")),
+    (
+        "life_stealer",
+        include_bytes!("../assets/hero-icons/life_stealer.png"),
+    ),
+    ("lina", include_bytes!("../assets/hero-icons/lina.png")),
+    ("lion", include_bytes!("../assets/hero-icons/lion.png")),
+    (
+        "lone_druid",
+        include_bytes!("../assets/hero-icons/lone_druid.png"),
+    ),
+    ("luna", include_bytes!("../assets/hero-icons/luna.png")),
+    ("lycan", include_bytes!("../assets/hero-icons/lycan.png")),
+    (
+        "magnataur",
+        include_bytes!("../assets/hero-icons/magnataur.png"),
+    ),
+    ("marci", include_bytes!("../assets/hero-icons/marci.png")),
+    ("mars", include_bytes!("../assets/hero-icons/mars.png")),
+    ("medusa", include_bytes!("../assets/hero-icons/medusa.png")),
+    ("meepo", include_bytes!("../assets/hero-icons/meepo.png")),
+    ("mirana", include_bytes!("../assets/hero-icons/mirana.png")),
+    (
+        "monkey_king",
+        include_bytes!("../assets/hero-icons/monkey_king.png"),
+    ),
+    (
+        "morphling",
+        include_bytes!("../assets/hero-icons/morphling.png"),
+    ),
+    ("muerta", include_bytes!("../assets/hero-icons/muerta.png")),
+    (
+        "naga_siren",
+        include_bytes!("../assets/hero-icons/naga_siren.png"),
+    ),
+    (
+        "necrolyte",
+        include_bytes!("../assets/hero-icons/necrolyte.png"),
+    ),
+    (
+        "nevermore",
+        include_bytes!("../assets/hero-icons/nevermore.png"),
+    ),
+    (
+        "night_stalker",
+        include_bytes!("../assets/hero-icons/night_stalker.png"),
+    ),
+    (
+        "nyx_assassin",
+        include_bytes!("../assets/hero-icons/nyx_assassin.png"),
+    ),
+    (
+        "obsidian_destroyer",
+        include_bytes!("../assets/hero-icons/obsidian_destroyer.png"),
+    ),
+    (
+        "ogre_magi",
+        include_bytes!("../assets/hero-icons/ogre_magi.png"),
+    ),
+    (
+        "omniknight",
+        include_bytes!("../assets/hero-icons/omniknight.png"),
+    ),
+    ("oracle", include_bytes!("../assets/hero-icons/oracle.png")),
+    (
+        "pangolier",
+        include_bytes!("../assets/hero-icons/pangolier.png"),
+    ),
+    (
+        "phantom_assassin",
+        include_bytes!("../assets/hero-icons/phantom_assassin.png"),
+    ),
+    (
+        "phantom_lancer",
+        include_bytes!("../assets/hero-icons/phantom_lancer.png"),
+    ),
+    (
+        "phoenix",
+        include_bytes!("../assets/hero-icons/phoenix.png"),
+    ),
+    (
+        "primal_beast",
+        include_bytes!("../assets/hero-icons/primal_beast.png"),
+    ),
+    ("puck", include_bytes!("../assets/hero-icons/puck.png")),
+    ("pudge", include_bytes!("../assets/hero-icons/pudge.png")),
+    ("pugna", include_bytes!("../assets/hero-icons/pugna.png")),
+    (
+        "queenofpain",
+        include_bytes!("../assets/hero-icons/queenofpain.png"),
+    ),
+    (
+        "rattletrap",
+        include_bytes!("../assets/hero-icons/rattletrap.png"),
+    ),
+    ("razor", include_bytes!("../assets/hero-icons/razor.png")),
+    ("riki", include_bytes!("../assets/hero-icons/riki.png")),
+    (
+        "ringmaster",
+        include_bytes!("../assets/hero-icons/ringmaster.png"),
+    ),
+    ("rubick", include_bytes!("../assets/hero-icons/rubick.png")),
+    (
+        "sand_king",
+        include_bytes!("../assets/hero-icons/sand_king.png"),
+    ),
+    (
+        "shadow_demon",
+        include_bytes!("../assets/hero-icons/shadow_demon.png"),
+    ),
+    (
+        "shadow_shaman",
+        include_bytes!("../assets/hero-icons/shadow_shaman.png"),
+    ),
+    (
+        "shredder",
+        include_bytes!("../assets/hero-icons/shredder.png"),
+    ),
+    (
+        "silencer",
+        include_bytes!("../assets/hero-icons/silencer.png"),
+    ),
+    (
+        "skeleton_king",
+        include_bytes!("../assets/hero-icons/skeleton_king.png"),
+    ),
+    (
+        "skywrath_mage",
+        include_bytes!("../assets/hero-icons/skywrath_mage.png"),
+    ),
+    (
+        "slardar",
+        include_bytes!("../assets/hero-icons/slardar.png"),
+    ),
+    ("slark", include_bytes!("../assets/hero-icons/slark.png")),
+    (
+        "snapfire",
+        include_bytes!("../assets/hero-icons/snapfire.png"),
+    ),
+    ("sniper", include_bytes!("../assets/hero-icons/sniper.png")),
+    (
+        "spectre",
+        include_bytes!("../assets/hero-icons/spectre.png"),
+    ),
+    (
+        "spirit_breaker",
+        include_bytes!("../assets/hero-icons/spirit_breaker.png"),
+    ),
+    (
+        "storm_spirit",
+        include_bytes!("../assets/hero-icons/storm_spirit.png"),
+    ),
+    ("sven", include_bytes!("../assets/hero-icons/sven.png")),
+    (
+        "techies",
+        include_bytes!("../assets/hero-icons/techies.png"),
+    ),
+    (
+        "templar_assassin",
+        include_bytes!("../assets/hero-icons/templar_assassin.png"),
+    ),
+    (
+        "terrorblade",
+        include_bytes!("../assets/hero-icons/terrorblade.png"),
+    ),
+    (
+        "tidehunter",
+        include_bytes!("../assets/hero-icons/tidehunter.png"),
+    ),
+    ("tinker", include_bytes!("../assets/hero-icons/tinker.png")),
+    ("tiny", include_bytes!("../assets/hero-icons/tiny.png")),
+    ("treant", include_bytes!("../assets/hero-icons/treant.png")),
+    (
+        "troll_warlord",
+        include_bytes!("../assets/hero-icons/troll_warlord.png"),
+    ),
+    ("tusk", include_bytes!("../assets/hero-icons/tusk.png")),
+    (
+        "undying",
+        include_bytes!("../assets/hero-icons/undying.png"),
+    ),
+    ("ursa", include_bytes!("../assets/hero-icons/ursa.png")),
+    (
+        "vengefulspirit",
+        include_bytes!("../assets/hero-icons/vengefulspirit.png"),
+    ),
+    (
+        "venomancer",
+        include_bytes!("../assets/hero-icons/venomancer.png"),
+    ),
+    ("viper", include_bytes!("../assets/hero-icons/viper.png")),
+    ("visage", include_bytes!("../assets/hero-icons/visage.png")),
+    (
+        "void_spirit",
+        include_bytes!("../assets/hero-icons/void_spirit.png"),
+    ),
+    (
+        "warlock",
+        include_bytes!("../assets/hero-icons/warlock.png"),
+    ),
+    ("weaver", include_bytes!("../assets/hero-icons/weaver.png")),
+    (
+        "windrunner",
+        include_bytes!("../assets/hero-icons/windrunner.png"),
+    ),
+    (
+        "winter_wyvern",
+        include_bytes!("../assets/hero-icons/winter_wyvern.png"),
+    ),
+    ("wisp", include_bytes!("../assets/hero-icons/wisp.png")),
+    (
+        "witch_doctor",
+        include_bytes!("../assets/hero-icons/witch_doctor.png"),
+    ),
+    ("zuus", include_bytes!("../assets/hero-icons/zuus.png")),
+];
+
+pub static HERO_PORTRAITS: &[(&str, &[u8])] = &[
+    (
+        "abaddon",
+        include_bytes!("../assets/hero-portraits/abaddon.png"),
+    ),
+    (
+        "abyssal_underlord",
+        include_bytes!("../assets/hero-portraits/abyssal_underlord.png"),
+    ),
+    (
+        "alchemist",
+        include_bytes!("../assets/hero-portraits/alchemist.png"),
+    ),
+    (
+        "ancient_apparition",
+        include_bytes!("../assets/hero-portraits/ancient_apparition.png"),
+    ),
+    (
+        "antimage",
+        include_bytes!("../assets/hero-portraits/antimage.png"),
+    ),
+    (
+        "arc_warden",
+        include_bytes!("../assets/hero-portraits/arc_warden.png"),
+    ),
+    ("axe", include_bytes!("../assets/hero-portraits/axe.png")),
+    ("bane", include_bytes!("../assets/hero-portraits/bane.png")),
+    (
+        "batrider",
+        include_bytes!("../assets/hero-portraits/batrider.png"),
+    ),
+    (
+        "beastmaster",
+        include_bytes!("../assets/hero-portraits/beastmaster.png"),
+    ),
+    ("bex", include_bytes!("../assets/hero-portraits/bex.png")),
+    (
+        "bloodseeker",
+        include_bytes!("../assets/hero-portraits/bloodseeker.png"),
+    ),
+    (
+        "bounty_hunter",
+        include_bytes!("../assets/hero-portraits/bounty_hunter.png"),
+    ),
+    (
+        "brewmaster",
+        include_bytes!("../assets/hero-portraits/brewmaster.png"),
+    ),
+    (
+        "bristleback",
+        include_bytes!("../assets/hero-portraits/bristleback.png"),
+    ),
+    (
+        "broodmother",
+        include_bytes!("../assets/hero-portraits/broodmother.png"),
+    ),
+    (
+        "centaur",
+        include_bytes!("../assets/hero-portraits/centaur.png"),
+    ),
+    (
+        "chaos_knight",
+        include_bytes!("../assets/hero-portraits/chaos_knight.png"),
+    ),
+    ("chen", include_bytes!("../assets/hero-portraits/chen.png")),
+    (
+        "clinkz",
+        include_bytes!("../assets/hero-portraits/clinkz.png"),
+    ),
+    (
+        "crystal_maiden",
+        include_bytes!("../assets/hero-portraits/crystal_maiden.png"),
+    ),
+    (
+        "dark_seer",
+        include_bytes!("../assets/hero-portraits/dark_seer.png"),
+    ),
+    (
+        "dark_willow",
+        include_bytes!("../assets/hero-portraits/dark_willow.png"),
+    ),
+    (
+        "dawnbreaker",
+        include_bytes!("../assets/hero-portraits/dawnbreaker.png"),
+    ),
+    (
+        "dazzle",
+        include_bytes!("../assets/hero-portraits/dazzle.png"),
+    ),
+    (
+        "death_prophet",
+        include_bytes!("../assets/hero-portraits/death_prophet.png"),
+    ),
+    (
+        "disruptor",
+        include_bytes!("../assets/hero-portraits/disruptor.png"),
+    ),
+    (
+        "doom_bringer",
+        include_bytes!("../assets/hero-portraits/doom_bringer.png"),
+    ),
+    (
+        "dragon_knight",
+        include_bytes!("../assets/hero-portraits/dragon_knight.png"),
+    ),
+    (
+        "drow_ranger",
+        include_bytes!("../assets/hero-portraits/drow_ranger.png"),
+    ),
+    (
+        "earth_spirit",
+        include_bytes!("../assets/hero-portraits/earth_spirit.png"),
+    ),
+    (
+        "earthshaker",
+        include_bytes!("../assets/hero-portraits/earthshaker.png"),
+    ),
+    (
+        "elder_titan",
+        include_bytes!("../assets/hero-portraits/elder_titan.png"),
+    ),
+    (
+        "ember_spirit",
+        include_bytes!("../assets/hero-portraits/ember_spirit.png"),
+    ),
+    (
+        "enchantress",
+        include_bytes!("../assets/hero-portraits/enchantress.png"),
+    ),
+    (
+        "enigma",
+        include_bytes!("../assets/hero-portraits/enigma.png"),
+    ),
+    (
+        "faceless_void",
+        include_bytes!("../assets/hero-portraits/faceless_void.png"),
+    ),
+    (
+        "furion",
+        include_bytes!("../assets/hero-portraits/furion.png"),
+    ),
+    (
+        "grimstroke",
+        include_bytes!("../assets/hero-portraits/grimstroke.png"),
+    ),
+    (
+        "gyrocopter",
+        include_bytes!("../assets/hero-portraits/gyrocopter.png"),
+    ),
+    (
+        "hoodwink",
+        include_bytes!("../assets/hero-portraits/hoodwink.png"),
+    ),
+    (
+        "huskar",
+        include_bytes!("../assets/hero-portraits/huskar.png"),
+    ),
+    (
+        "invoker",
+        include_bytes!("../assets/hero-portraits/invoker.png"),
+    ),
+    (
+        "jakiro",
+        include_bytes!("../assets/hero-portraits/jakiro.png"),
+    ),
+    (
+        "juggernaut",
+        include_bytes!("../assets/hero-portraits/juggernaut.png"),
+    ),
+    (
+        "keeper_of_the_light",
+        include_bytes!("../assets/hero-portraits/keeper_of_the_light.png"),
+    ),
+    ("kez", include_bytes!("../assets/hero-portraits/kez.png")),
+    (
+        "kunkka",
+        include_bytes!("../assets/hero-portraits/kunkka.png"),
+    ),
+    (
+        "largo",
+        include_bytes!("../assets/hero-portraits/largo.png"),
+    ),
+    (
+        "legion_commander",
+        include_bytes!("../assets/hero-portraits/legion_commander.png"),
+    ),
+    (
+        "leshrac",
+        include_bytes!("../assets/hero-portraits/leshrac.png"),
+    ),
+    ("lich", include_bytes!("../assets/hero-portraits/lich.png")),
+    (
+        "life_stealer",
+        include_bytes!("../assets/hero-portraits/life_stealer.png"),
+    ),
+    ("lina", include_bytes!("../assets/hero-portraits/lina.png")),
+    ("lion", include_bytes!("../assets/hero-portraits/lion.png")),
+    (
+        "lone_druid",
+        include_bytes!("../assets/hero-portraits/lone_druid.png"),
+    ),
+    ("luna", include_bytes!("../assets/hero-portraits/luna.png")),
+    (
+        "lycan",
+        include_bytes!("../assets/hero-portraits/lycan.png"),
+    ),
+    (
+        "magnataur",
+        include_bytes!("../assets/hero-portraits/magnataur.png"),
+    ),
+    (
+        "marci",
+        include_bytes!("../assets/hero-portraits/marci.png"),
+    ),
+    ("mars", include_bytes!("../assets/hero-portraits/mars.png")),
+    (
+        "medusa",
+        include_bytes!("../assets/hero-portraits/medusa.png"),
+    ),
+    (
+        "meepo",
+        include_bytes!("../assets/hero-portraits/meepo.png"),
+    ),
+    (
+        "mirana",
+        include_bytes!("../assets/hero-portraits/mirana.png"),
+    ),
+    (
+        "monkey_king",
+        include_bytes!("../assets/hero-portraits/monkey_king.png"),
+    ),
+    (
+        "morphling",
+        include_bytes!("../assets/hero-portraits/morphling.png"),
+    ),
+    (
+        "muerta",
+        include_bytes!("../assets/hero-portraits/muerta.png"),
+    ),
+    (
+        "naga_siren",
+        include_bytes!("../assets/hero-portraits/naga_siren.png"),
+    ),
+    (
+        "necrolyte",
+        include_bytes!("../assets/hero-portraits/necrolyte.png"),
+    ),
+    (
+        "nevermore",
+        include_bytes!("../assets/hero-portraits/nevermore.png"),
+    ),
+    (
+        "night_stalker",
+        include_bytes!("../assets/hero-portraits/night_stalker.png"),
+    ),
+    (
+        "nyx_assassin",
+        include_bytes!("../assets/hero-portraits/nyx_assassin.png"),
+    ),
+    (
+        "obsidian_destroyer",
+        include_bytes!("../assets/hero-portraits/obsidian_destroyer.png"),
+    ),
+    (
+        "ogre_magi",
+        include_bytes!("../assets/hero-portraits/ogre_magi.png"),
+    ),
+    (
+        "omniknight",
+        include_bytes!("../assets/hero-portraits/omniknight.png"),
+    ),
+    (
+        "oracle",
+        include_bytes!("../assets/hero-portraits/oracle.png"),
+    ),
+    (
+        "pangolier",
+        include_bytes!("../assets/hero-portraits/pangolier.png"),
+    ),
+    (
+        "phantom_assassin",
+        include_bytes!("../assets/hero-portraits/phantom_assassin.png"),
+    ),
+    (
+        "phantom_lancer",
+        include_bytes!("../assets/hero-portraits/phantom_lancer.png"),
+    ),
+    (
+        "phoenix",
+        include_bytes!("../assets/hero-portraits/phoenix.png"),
+    ),
+    (
+        "primal_beast",
+        include_bytes!("../assets/hero-portraits/primal_beast.png"),
+    ),
+    ("puck", include_bytes!("../assets/hero-portraits/puck.png")),
+    (
+        "pudge",
+        include_bytes!("../assets/hero-portraits/pudge.png"),
+    ),
+    (
+        "pugna",
+        include_bytes!("../assets/hero-portraits/pugna.png"),
+    ),
+    (
+        "queenofpain",
+        include_bytes!("../assets/hero-portraits/queenofpain.png"),
+    ),
+    (
+        "rattletrap",
+        include_bytes!("../assets/hero-portraits/rattletrap.png"),
+    ),
+    (
+        "razor",
+        include_bytes!("../assets/hero-portraits/razor.png"),
+    ),
+    ("riki", include_bytes!("../assets/hero-portraits/riki.png")),
+    (
+        "ringmaster",
+        include_bytes!("../assets/hero-portraits/ringmaster.png"),
+    ),
+    (
+        "rubick",
+        include_bytes!("../assets/hero-portraits/rubick.png"),
+    ),
+    (
+        "sand_king",
+        include_bytes!("../assets/hero-portraits/sand_king.png"),
+    ),
+    (
+        "shadow_demon",
+        include_bytes!("../assets/hero-portraits/shadow_demon.png"),
+    ),
+    (
+        "shadow_shaman",
+        include_bytes!("../assets/hero-portraits/shadow_shaman.png"),
+    ),
+    (
+        "shredder",
+        include_bytes!("../assets/hero-portraits/shredder.png"),
+    ),
+    (
+        "silencer",
+        include_bytes!("../assets/hero-portraits/silencer.png"),
+    ),
+    (
+        "skeleton_king",
+        include_bytes!("../assets/hero-portraits/skeleton_king.png"),
+    ),
+    (
+        "skywrath_mage",
+        include_bytes!("../assets/hero-portraits/skywrath_mage.png"),
+    ),
+    (
+        "slardar",
+        include_bytes!("../assets/hero-portraits/slardar.png"),
+    ),
+    (
+        "slark",
+        include_bytes!("../assets/hero-portraits/slark.png"),
+    ),
+    (
+        "snapfire",
+        include_bytes!("../assets/hero-portraits/snapfire.png"),
+    ),
+    (
+        "sniper",
+        include_bytes!("../assets/hero-portraits/sniper.png"),
+    ),
+    (
+        "spectre",
+        include_bytes!("../assets/hero-portraits/spectre.png"),
+    ),
+    (
+        "spirit_breaker",
+        include_bytes!("../assets/hero-portraits/spirit_breaker.png"),
+    ),
+    (
+        "storm_spirit",
+        include_bytes!("../assets/hero-portraits/storm_spirit.png"),
+    ),
+    ("sven", include_bytes!("../assets/hero-portraits/sven.png")),
+    (
+        "techies",
+        include_bytes!("../assets/hero-portraits/techies.png"),
+    ),
+    (
+        "templar_assassin",
+        include_bytes!("../assets/hero-portraits/templar_assassin.png"),
+    ),
+    (
+        "terrorblade",
+        include_bytes!("../assets/hero-portraits/terrorblade.png"),
+    ),
+    (
+        "tidehunter",
+        include_bytes!("../assets/hero-portraits/tidehunter.png"),
+    ),
+    (
+        "tinker",
+        include_bytes!("../assets/hero-portraits/tinker.png"),
+    ),
+    ("tiny", include_bytes!("../assets/hero-portraits/tiny.png")),
+    (
+        "treant",
+        include_bytes!("../assets/hero-portraits/treant.png"),
+    ),
+    (
+        "troll_warlord",
+        include_bytes!("../assets/hero-portraits/troll_warlord.png"),
+    ),
+    ("tusk", include_bytes!("../assets/hero-portraits/tusk.png")),
+    (
+        "undying",
+        include_bytes!("../assets/hero-portraits/undying.png"),
+    ),
+    ("ursa", include_bytes!("../assets/hero-portraits/ursa.png")),
+    (
+        "vengefulspirit",
+        include_bytes!("../assets/hero-portraits/vengefulspirit.png"),
+    ),
+    (
+        "venomancer",
+        include_bytes!("../assets/hero-portraits/venomancer.png"),
+    ),
+    (
+        "viper",
+        include_bytes!("../assets/hero-portraits/viper.png"),
+    ),
+    (
+        "visage",
+        include_bytes!("../assets/hero-portraits/visage.png"),
+    ),
+    (
+        "void_spirit",
+        include_bytes!("../assets/hero-portraits/void_spirit.png"),
+    ),
+    (
+        "warlock",
+        include_bytes!("../assets/hero-portraits/warlock.png"),
+    ),
+    (
+        "weaver",
+        include_bytes!("../assets/hero-portraits/weaver.png"),
+    ),
+    (
+        "windrunner",
+        include_bytes!("../assets/hero-portraits/windrunner.png"),
+    ),
+    (
+        "winter_wyvern",
+        include_bytes!("../assets/hero-portraits/winter_wyvern.png"),
+    ),
+    ("wisp", include_bytes!("../assets/hero-portraits/wisp.png")),
+    (
+        "witch_doctor",
+        include_bytes!("../assets/hero-portraits/witch_doctor.png"),
+    ),
+    ("zuus", include_bytes!("../assets/hero-portraits/zuus.png")),
+];
+
+pub fn hero_icon(slug: &str) -> Option<&'static [u8]> {
+    lookup(HERO_ICONS, slug)
+}
+
+pub fn hero_portrait(slug: &str) -> Option<&'static [u8]> {
+    lookup(HERO_PORTRAITS, slug)
+}
+
+fn lookup(table: &'static [(&'static str, &'static [u8])], slug: &str) -> Option<&'static [u8]> {
+    table
+        .iter()
+        .find(|(name, _)| *name == slug)
+        .map(|(_, bytes)| *bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_embedded_assets_for_builtin_heroes() {
+        for hero in crate::hero_data::HEROES {
+            assert!(
+                hero_icon(hero.icon).is_some(),
+                "missing icon for {}",
+                hero.icon
+            );
+            assert!(
+                hero_portrait(hero.icon).is_some(),
+                "missing portrait for {}",
+                hero.icon
+            );
+        }
+        assert!(hero_icon("unknown_hero").is_none());
+    }
+}

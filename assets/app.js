@@ -1,6 +1,8 @@
 const TRANSLATIONS = {
   en: {
     "app.title": "Truesight — Dota 2 hero strength",
+    "app.brandPrimary": "Truth",
+    "app.brandAccent": "sight",
     "app.loadingRatings": "Loading ratings…",
     "app.viewsAria": "Views",
     "app.navStrength": "Hero strength",
@@ -18,12 +20,15 @@ const TRANSLATIONS = {
     "app.graphBoth": "Both",
     "app.graphWith": "Synergy",
     "app.graphAgainst": "Matchups",
+    "app.graphRefresh": "Refresh",
     "app.graphReset": "Clear focus",
     "app.graphLegendRing": "Ring: rating",
-    "app.graphLegendArc": "Arc: pick rate",
-    "app.graphLegendGood": "Plays well with",
-    "app.graphLegendBad": "Plays badly with",
-    "app.graphLegendMatchup": "Matchup (arrow favors source)",
+    "app.graphLegendArc": "Avatar size: pick rate",
+    "app.graphLegendGood": "Good synergy",
+    "app.graphLegendBad": "Bad synergy",
+    "app.graphLegendNeutral": "Neutral",
+    "app.graphLegendGoodMatchup": "Good matchup",
+    "app.graphLegendBadMatchup": "Bad matchup",
     "app.graphLegendWidth": "Thicker: stronger relationship",
     "app.loadingGraph": "Loading relationship graph…",
     "app.colRank": "#",
@@ -173,7 +178,9 @@ const TRANSLATIONS = {
     "role.pusher": "Pusher",
   },
   "zh-CN": {
-    "app.title": "Truesight — Dota 2 英雄强度",
+    "app.title": "真视 — Dota 2 英雄强度",
+    "app.brandPrimary": "真",
+    "app.brandAccent": "视",
     "app.loadingRatings": "正在加载评分…",
     "app.viewsAria": "视图",
     "app.navStrength": "英雄强度",
@@ -191,12 +198,15 @@ const TRANSLATIONS = {
     "app.graphBoth": "全部",
     "app.graphWith": "协同",
     "app.graphAgainst": "对位",
+    "app.graphRefresh": "刷新",
     "app.graphReset": "清除聚焦",
     "app.graphLegendRing": "圆环：评分",
-    "app.graphLegendArc": "弧线：选取率",
+    "app.graphLegendArc": "头像大小：选取率",
     "app.graphLegendGood": "配合良好",
     "app.graphLegendBad": "配合不佳",
-    "app.graphLegendMatchup": "对位（箭头指向优势方）",
+    "app.graphLegendNeutral": "中性",
+    "app.graphLegendGoodMatchup": "优势对位",
+    "app.graphLegendBadMatchup": "劣势对位",
     "app.graphLegendWidth": "越粗：关系越强",
     "app.loadingGraph": "正在加载关系图…",
     "app.colRank": "#",
@@ -409,6 +419,8 @@ const state = {
   graphFocus: null,
   graphPositions: new Map(),
   graphRequest: 0,
+  graphFetchedAt: 0,
+  graphPeriod: null,
 };
 
 function formatMessage(value, vars = {}) {
@@ -445,6 +457,7 @@ const el = {
   graphTooltip: $("graph-tooltip"),
   graphFocus: $("graph-focus"),
   graphRelationships: $("graph-relationships"),
+  graphRefresh: $("graph-refresh"),
   graphReset: $("graph-reset"),
   statsSummary: $("stats-summary"),
   chartTotalGames: $("chart-total-games"),
@@ -466,6 +479,30 @@ const el = {
 };
 
 const CDN = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes";
+
+function usesLocalAssets() {
+  return window.location.protocol !== "file:";
+}
+
+function avatarIconUrl(icon, fallback = "") {
+  if (icon) {
+    const encoded = encodeURIComponent(icon);
+    return usesLocalAssets()
+      ? `/hero-icons/${encoded}.png`
+      : `${CDN}/icons/${encoded}.png`;
+  }
+  return fallback || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : "");
+}
+
+function heroPortraitUrl(icon, fallback = "") {
+  if (icon) {
+    const encoded = encodeURIComponent(icon);
+    return usesLocalAssets()
+      ? `/hero-portraits/${encoded}.png`
+      : (fallback || `${CDN}/${encoded}.png`);
+  }
+  return fallback || "";
+}
 
 function applyStaticTranslations() {
   document.title = t("app.title");
@@ -503,8 +540,10 @@ function num(value, digits = 0) {
   });
 }
 
-function heroIcon(icon, cls = "", iconUrl = "") {
-  const url = iconUrl || (icon ? `${CDN}/${encodeURIComponent(icon)}.png` : "");
+function heroIcon(icon, cls = "", iconUrl = "", useAvatar = true) {
+  const url = icon
+    ? (useAvatar ? avatarIconUrl(icon, iconUrl) : heroPortraitUrl(icon, iconUrl))
+    : (iconUrl || "");
   if (!url) return `<span class="hero-icon ${cls}"></span>`;
   return `<img class="hero-icon ${cls}" loading="lazy" alt="" src="${esc(url)}">`;
 }
@@ -580,7 +619,7 @@ function heroDisplayName(hero) {
   return hero.localized_name || `#${hero.hero_id ?? ""}`;
 }
 
-const SERIES_COLORS = ["#5eead4", "#fbbf24", "#38bdf8", "#fb7185", "#a78bfa", "#4ade80"];
+const SERIES_COLORS = ["#d4b06a", "#62c787", "#56a8e8", "#e06a63", "#a98cf2", "#e8c984"];
 
 function showError(error) {
   el.error.textContent = error?.message || String(error);
@@ -789,7 +828,7 @@ function renderHeroStats(data) {
   const hours = (data.buckets || []).map((point) => point.start);
   const points = data.buckets || [];
   const pickColor = SERIES_COLORS[0];
-  const winColor = SERIES_COLORS[3];
+  const winColor = SERIES_COLORS[1];
   el.chartHeroRates.innerHTML = lineChart(hours, [
     {
       values: points.map((point) => point.pick_rate * 100),
@@ -815,8 +854,18 @@ function renderHeroStats(data) {
 const GRAPH_WIDTH = 1000;
 const GRAPH_HEIGHT = 680;
 const GRAPH_NODE_RADIUS = 19;
+const GRAPH_NODE_MIN_RADIUS = 14;
+const GRAPH_NODE_MAX_RADIUS = 23;
+const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
 const GRAPH_CANVAS_MARGIN = 30;
+const GRAPH_COLORS = {
+  synergyPositive: "#62c787",
+  synergyNegative: "#e06a63",
+  matchupNeutral: "#aab3bd",
+  matchupAdvantage: "#56a8e8",
+  matchupDisadvantage: "#a98cf2",
+};
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -830,15 +879,21 @@ function mixRgb(from, to, t) {
 }
 
 function ratingColor(rating, minRating, maxRating) {
-  const low = [251, 113, 133];
-  const mid = [251, 191, 36];
-  const high = [94, 234, 212];
+  const low = [224, 106, 99];
+  const mid = [212, 176, 106];
+  const high = [98, 199, 135];
   if (rating >= 1500) {
     const span = Math.max(30, maxRating - 1500);
     return mixRgb(mid, high, clamp((rating - 1500) / span, 0, 1));
   }
   const span = Math.max(30, 1500 - minRating);
   return mixRgb(low, mid, clamp((1500 - rating) / span, 0, 1));
+}
+
+function graphNodeRadius(pickRate, maxPickRate) {
+  const share = maxPickRate > 0 ? clamp(Number(pickRate || 0) / maxPickRate, 0, 1) : 0;
+  return GRAPH_NODE_MIN_RADIUS
+    + (GRAPH_NODE_MAX_RADIUS - GRAPH_NODE_MIN_RADIUS) * Math.sqrt(share);
 }
 
 function relativeEdgeLift(edge, heroId) {
@@ -1123,12 +1178,20 @@ function assignGraphSlots(nodes, positions, visibleEdges, significantEdges) {
   }));
 }
 
-async function loadGraph() {
-  const request = ++state.graphRequest;
+const GRAPH_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+
+async function loadGraph({ force = false } = {}) {
   const period = state.period;
+  const hasFreshData = state.graph
+    && state.graphPeriod === period
+    && Date.now() - state.graphFetchedAt < GRAPH_REFRESH_INTERVAL_MS;
+  if (!force && hasFreshData) return;
+  const request = ++state.graphRequest;
   const data = await api(`/api/graph?period=${period}&min_games=100`);
   if (request !== state.graphRequest || state.period !== period) return;
   state.graph = data;
+  state.graphPeriod = period;
+  state.graphFetchedAt = Date.now();
   const nodes = data.nodes || [];
   if (state.graphFocus != null && !nodes.some((node) => node.hero_id === state.graphFocus)) {
     state.graphFocus = null;
@@ -1176,21 +1239,32 @@ function nodeTooltipHtml(node) {
     <div class="tip-hint">${esc(t("graph.clickToFocus"))}</div>`;
 }
 
-function edgeTooltipHtml(edge, nodeById) {
-  const a = nodeById.get(edge.a);
-  const b = nodeById.get(edge.b);
+function edgeTooltipHtml(edge, nodeById, preferredHeroId = null) {
+  let a = nodeById.get(edge.a);
+  let b = nodeById.get(edge.b);
   if (!a || !b) return "";
+  let observedValue = Number(edge.observed || 0);
+  let expectedValue = Number(edge.expected || 0);
+  let perspectiveLift = edge.lift;
+  if (preferredHeroId != null && edge.b === preferredHeroId && edge.a !== preferredHeroId) {
+    [a, b] = [b, a];
+    if (edge.kind === "against") {
+      observedValue = 1 - observedValue;
+      expectedValue = 1 - expectedValue;
+      perspectiveLift = -perspectiveLift;
+    }
+  }
   const joint = edge.kind === "with" ? t("graph.jointWith") : t("graph.jointVs");
   const title = edge.kind === "with"
     ? (edge.lift >= 0 ? t("graph.playsWell") : t("graph.playsBadly"))
     : t("graph.matchup");
-  const observed = Number(edge.observed || 0) * 100;
-  const expected = Number(edge.expected || 0) * 100;
+  const observed = observedValue * 100;
+  const expected = expectedValue * 100;
   const diff = observed - expected;
   let verdict = "";
   if (edge.kind === "against") {
-    const favored = edge.lift >= 0 ? a : b;
-    const other = edge.lift >= 0 ? b : a;
+    const favored = perspectiveLift >= 0 ? a : b;
+    const other = perspectiveLift >= 0 ? b : a;
     verdict = `<div class="tip-line">${esc(t("graph.overperforms", {
       favored: heroDisplayName(favored),
       other: heroDisplayName(other),
@@ -1329,6 +1403,9 @@ function renderGraph() {
   const minRating = Math.min(...ratings);
   const maxRating = Math.max(...ratings);
   const maxPick = Math.max(1e-9, ...nodes.map((node) => Number(node.pick_rate || 0)));
+  const nodeRadiusById = new Map(
+    nodes.map((node) => [node.hero_id, graphNodeRadius(node.pick_rate, maxPick)]),
+  );
 
   const edgeLines = [];
   const hitLines = [];
@@ -1342,21 +1419,31 @@ function renderGraph() {
     if (!posA || !posB) return;
     let from = posA;
     let to = posB;
+    let fromId = edge.a;
+    let toId = edge.b;
     if (edge.kind === "against" && edge.lift < 0) {
       from = posB;
       to = posA;
+      fromId = edge.b;
+      toId = edge.a;
     }
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const length = Math.hypot(dx, dy) || 1;
     const ux = dx / length;
     const uy = dy / length;
-    const startPad = GRAPH_NODE_RADIUS + 4;
-    const endPad = GRAPH_NODE_RADIUS + (edge.kind === "against" ? 7 : 4);
+    const fromRadius = nodeRadiusById.get(fromId) || GRAPH_NODE_RADIUS;
+    const toRadius = nodeRadiusById.get(toId) || GRAPH_NODE_RADIUS;
+    const startPad = fromRadius + 4;
+    const hasArrow = edge.kind === "against";
+    const endPad = toRadius + (hasArrow ? GRAPH_ARROW_LENGTH + 4 : 4);
+    const hitEndPad = toRadius + 4;
     const x1 = (from.x + ux * startPad).toFixed(1);
     const y1 = (from.y + uy * startPad).toFixed(1);
     const x2 = (to.x - ux * endPad).toFixed(1);
     const y2 = (to.y - uy * endPad).toFixed(1);
+    const hitX2 = (to.x - ux * hitEndPad).toFixed(1);
+    const hitY2 = (to.y - uy * hitEndPad).toFixed(1);
     const strength = edgeStrength(edge);
     const normalized = strengthSpread > 1e-9
       ? clamp((strength - minStrength) / strengthSpread, 0, 1)
@@ -1365,12 +1452,20 @@ function renderGraph() {
     const width = 1.4 + 6.2 * widthScale;
     const confidence = Number(edge.confidence) || 0.5;
     const opacity = Math.min(0.95, 0.22 + (confidence * 0.45) + (widthScale * 0.3)).toFixed(2);
-    const color = edge.kind === "with"
-      ? (edge.lift >= 0 ? "#4ade80" : "#fb7185")
-      : "#38bdf8";
-    const marker = edge.kind === "against" ? ` marker-end="url(#graph-arrow)"` : "";
+    let color;
+    let marker = "";
+    if (edge.kind === "with") {
+      color = edge.lift >= 0 ? GRAPH_COLORS.synergyPositive : GRAPH_COLORS.synergyNegative;
+    } else if (focusId != null) {
+      const advantage = relativeEdgeLift(edge, focusId) >= 0;
+      color = advantage ? GRAPH_COLORS.matchupAdvantage : GRAPH_COLORS.matchupDisadvantage;
+      marker = ` marker-end="url(#graph-arrow-${advantage ? "advantage" : "disadvantage"})"`;
+    } else {
+      color = GRAPH_COLORS.matchupNeutral;
+      marker = ` marker-end="url(#graph-arrow-neutral)"`;
+    }
     edgeLines.push(`<line class="graph-edge" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width.toFixed(2)}" stroke-opacity="${opacity}"${marker} stroke-linecap="round"/>`);
-    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="${Math.max(16, width + 10).toFixed(1)}"/>`);
+    hitLines.push(`<line class="graph-edge-hit" data-edge="${index}" x1="${x1}" y1="${y1}" x2="${hitX2}" y2="${hitY2}" stroke="transparent" stroke-width="${Math.max(16, width + 10).toFixed(1)}"/>`);
   });
 
   const defs = [];
@@ -1386,34 +1481,36 @@ function renderGraph() {
     const persistentLabel = focusId != null ? neighborIds.has(node.hero_id) : node.rank <= 12;
     if (persistentLabel) classes.push("show-label");
     const ringColor = ratingColor(Number(node.rating || 1500), minRating, maxRating);
-    const pickFraction = clamp(Number(node.pick_rate || 0) / maxPick, 0, 1);
-    const circumference = 2 * Math.PI * 24;
-    const arc = pickFraction > 0.004
-      ? `<circle class="node-pick" cx="0" cy="0" r="24" fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${(pickFraction * circumference).toFixed(1)} ${circumference.toFixed(1)}" transform="rotate(-90)"/>`
+    const nodeRadius = nodeRadiusById.get(node.hero_id) || GRAPH_NODE_RADIUS;
+    const imageRadius = nodeRadius - 2;
+    const avatarUrl = avatarIconUrl(node.icon, node.icon_url);
+    const image = avatarUrl
+      ? `<image href="${esc(avatarUrl)}" x="${-imageRadius}" y="${-imageRadius}" width="${imageRadius * 2}" height="${imageRadius * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#graph-clip-${node.hero_id})"/>`
       : "";
-    const image = node.icon_url
-      ? `<image href="${esc(node.icon_url)}" x="-17" y="-17" width="34" height="34" preserveAspectRatio="xMidYMid slice" clip-path="url(#graph-clip-${node.hero_id})"/>`
-      : "";
-    defs.push(`<clipPath id="graph-clip-${node.hero_id}"><circle cx="0" cy="0" r="17"/></clipPath>`);
+    defs.push(`<clipPath id="graph-clip-${node.hero_id}"><circle cx="0" cy="0" r="${imageRadius}"/></clipPath>`);
     const label = String(heroDisplayName(node));
     const shortLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label;
     const nodeAria = t("graph.nodeAria", { name: label, rating: num(node.rating) });
     nodeMarkup.push(`<g class="${classes.join(" ")}" data-hero="${node.hero_id}"${persistentLabel ? ` data-label="1"` : ""} transform="translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(nodeAria)}">
-      <circle class="node-hit" r="27"/>
-      <circle class="node-disc" r="19"/>
+      <circle class="node-hit" r="${nodeRadius + 8}"/>
+      <circle class="node-disc" r="${nodeRadius}"/>
       ${image}
-      <circle class="node-ring" r="19" fill="none" stroke="${ringColor}" stroke-width="3"/>
-      <circle class="node-pick-track" r="24"/>
-      ${arc}
-      <text class="node-label" y="38" text-anchor="middle">${esc(shortLabel)}</text>
+      <circle class="node-ring" r="${nodeRadius}" fill="none" stroke="${ringColor}" stroke-width="3"/>
+      <text class="node-label" y="${nodeRadius + 17}" text-anchor="middle">${esc(shortLabel)}</text>
     </g>`);
   }
 
+  const arrowMarkers = [
+    ["neutral", GRAPH_COLORS.matchupNeutral],
+    ["advantage", GRAPH_COLORS.matchupAdvantage],
+    ["disadvantage", GRAPH_COLORS.matchupDisadvantage],
+  ].map(([key, color]) => `<marker id="graph-arrow-${key}" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="${GRAPH_ARROW_LENGTH}" markerHeight="${GRAPH_ARROW_LENGTH}" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="${color}"/>
+      </marker>`).join("");
+
   el.graphCanvas.innerHTML = `<svg class="graph-svg" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}" role="img" aria-label="${esc(t("graph.graphAria"))}">
     <defs>
-      <marker id="graph-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-        <path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/>
-      </marker>
+      ${arrowMarkers}
       ${defs.join("")}
     </defs>
     <rect class="graph-bg" x="0" y="0" width="${GRAPH_WIDTH}" height="${GRAPH_HEIGHT}"/>
@@ -1462,33 +1559,101 @@ function attachGraphEvents(visibleEdges, nodeById) {
     const line = edgeElements[Number(hit.dataset.edge)];
     const enter = (event) => {
       line?.classList.add("edge-active");
-      placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById));
+      placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById, state.graphFocus));
     };
     hit.addEventListener("mouseenter", enter);
-    hit.addEventListener("mousemove", (event) => placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById)));
+    hit.addEventListener("mousemove", (event) => placeGraphTooltip(event, edgeTooltipHtml(edge, nodeById, state.graphFocus)));
     hit.addEventListener("mouseleave", () => {
       line?.classList.remove("edge-active");
       el.graphTooltip.hidden = true;
     });
   });
 
+  const focusConnection = (heroId) => {
+    const focusId = state.graphFocus;
+    if (focusId == null || focusId === heroId) return null;
+    let best = null;
+    for (const edge of visibleEdges) {
+      const connects = (edge.a === focusId && edge.b === heroId)
+        || (edge.a === heroId && edge.b === focusId);
+      if (!connects) continue;
+      if (!best || edgeStrength(edge) > edgeStrength(best)) best = edge;
+    }
+    return best;
+  };
+
+  const edgeHitGeometry = hitElements.map((hit, edgeIndex) => {
+    const edge = visibleEdges[Number(hit.dataset.edge)];
+    if (!edge) return null;
+    return {
+      edgeIndex: Number(hit.dataset.edge),
+      edge,
+      x1: Number(hit.getAttribute("x1")),
+      y1: Number(hit.getAttribute("y1")),
+      x2: Number(hit.getAttribute("x2")),
+      y2: Number(hit.getAttribute("y2")),
+      halfWidth: (Number(hit.getAttribute("stroke-width")) || 16) / 2,
+    };
+  }).filter(Boolean);
+
+  const connectionAtPointer = (event) => {
+    const svg = el.graphCanvas.querySelector("svg");
+    if (!svg || !edgeHitGeometry.length) return null;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const px = ((event.clientX - rect.left) / rect.width) * GRAPH_WIDTH;
+    const py = ((event.clientY - rect.top) / rect.height) * GRAPH_HEIGHT;
+    let best = null;
+    for (const hit of edgeHitGeometry) {
+      const dx = hit.x2 - hit.x1;
+      const dy = hit.y2 - hit.y1;
+      const lengthSq = dx * dx + dy * dy;
+      let t = lengthSq > 0 ? ((px - hit.x1) * dx + (py - hit.y1) * dy) / lengthSq : 0;
+      t = clamp(t, 0, 1);
+      const closestX = hit.x1 + t * dx;
+      const closestY = hit.y1 + t * dy;
+      const distance = Math.hypot(px - closestX, py - closestY);
+      if (distance > hit.halfWidth) continue;
+      if (!best
+        || distance < best.distance - 1e-9
+        || (Math.abs(distance - best.distance) <= 1e-9 && edgeStrength(hit.edge) > edgeStrength(best.hit.edge))) {
+        best = { hit, distance };
+      }
+    }
+    return best ? best.hit : null;
+  };
+
   nodeElements.forEach((nodeEl) => {
     const heroId = Number(nodeEl.dataset.hero);
     const node = nodeById.get(heroId);
     if (!node) return;
-    const enter = (event) => {
+    const tooltipHtml = () => {
+      const connection = focusConnection(heroId);
+      return connection ? edgeTooltipHtml(connection, nodeById, state.graphFocus) : nodeTooltipHtml(node);
+    };
+    const hover = (event) => {
       nodeEl.classList.add("show-label");
       el.graphCanvas.classList.add("node-hovering");
+      const overlapped = connectionAtPointer(event);
+      if (overlapped) {
+        edgeElements.forEach((line) => {
+          const active = Number(line.dataset.edge) === overlapped.edgeIndex;
+          line.classList.toggle("edge-active", active);
+          line.classList.toggle("edge-dim", !active);
+        });
+        placeGraphTooltip(event, edgeTooltipHtml(overlapped.edge, nodeById, state.graphFocus));
+        return;
+      }
       edgeElements.forEach((line) => {
         const edge = visibleEdges[Number(line.dataset.edge)];
         const incident = edge && (edge.a === heroId || edge.b === heroId);
         line.classList.toggle("edge-active", Boolean(incident));
         line.classList.toggle("edge-dim", !incident);
       });
-      placeGraphTooltip(event, nodeTooltipHtml(node));
+      placeGraphTooltip(event, tooltipHtml());
     };
-    nodeEl.addEventListener("mouseenter", enter);
-    nodeEl.addEventListener("mousemove", (event) => placeGraphTooltip(event, nodeTooltipHtml(node)));
+    nodeEl.addEventListener("mouseenter", hover);
+    nodeEl.addEventListener("mousemove", hover);
     nodeEl.addEventListener("mouseleave", () => {
       if (nodeEl.dataset.label !== "1" && !nodeEl.classList.contains("related") && !nodeEl.classList.contains("focused")) {
         nodeEl.classList.remove("show-label");
@@ -1560,7 +1725,7 @@ function renderLeaderboard() {
       <td class="num ${rankClass}">${rank}</td>
       <td>
         <div class="hero-cell">
-          ${heroIcon(hero.icon, "", hero.icon_url)}
+          ${heroIcon(hero.icon, "portrait", hero.icon_url, false)}
           <div>
             <div class="hero-name">${esc(heroDisplayName(hero))}</div>
             <div class="hero-sub">${esc(attrLabel(hero.primary_attr))}${hero.roles?.length ? ` · ${esc(roleLabels(hero.roles.slice(0, 2)).join(", "))}` : ""}</div>
@@ -1602,7 +1767,7 @@ function detailHtml(detail) {
   const winRate = Number(hero.win_rate || 0) * 100;
   return `
     <div class="detail-head">
-      ${heroIcon(hero.icon, "", hero.icon_url)}
+      ${heroIcon(hero.icon, "", hero.icon_url, false)}
       <div>
         <h2>${esc(heroDisplayName(hero))}</h2>
         <div class="sub">${esc(attackTypeLabel(hero.attack_type))} ${hero.primary_attr ? `· ${esc(attrLabel(hero.primary_attr))}` : ""} ${hero.roles?.length ? `· ${esc(roleLabels(hero.roles).join(", "))}` : ""}</div>
@@ -1644,12 +1809,12 @@ function ratingChart(history) {
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(t("detail.chartAria"))}">
     <defs>
       <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#5eead4" stop-opacity=".28"/>
-        <stop offset="100%" stop-color="#5eead4" stop-opacity="0"/>
+        <stop offset="0%" stop-color="#d4b06a" stop-opacity=".3"/>
+        <stop offset="100%" stop-color="#d4b06a" stop-opacity="0"/>
       </linearGradient>
     </defs>
     <polygon points="${area}" fill="url(#fill)"/>
-    <polyline points="${points}" fill="none" stroke="#5eead4" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline points="${points}" fill="none" stroke="#d4b06a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
   </svg>
   <div class="chart-note">${esc(t("detail.chartNote", {
     count: history.length,
@@ -1776,6 +1941,9 @@ document.querySelectorAll("#graph-kinds .tab").forEach((tab) => {
     });
     if (state.graph) renderGraph();
   });
+});
+el.graphRefresh.addEventListener("click", () => {
+  loadGraph({ force: true }).catch(showError);
 });
 el.graphReset.addEventListener("click", () => {
   state.graphFocus = null;
