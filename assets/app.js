@@ -18,6 +18,7 @@ const TRANSLATIONS = {
     "app.graphBoth": "Both",
     "app.graphWith": "Synergy",
     "app.graphAgainst": "Matchups",
+    "app.graphRefresh": "Refresh",
     "app.graphReset": "Clear focus",
     "app.graphLegendRing": "Ring: rating",
     "app.graphLegendArc": "Arc: pick rate",
@@ -191,6 +192,7 @@ const TRANSLATIONS = {
     "app.graphBoth": "全部",
     "app.graphWith": "协同",
     "app.graphAgainst": "对位",
+    "app.graphRefresh": "刷新",
     "app.graphReset": "清除聚焦",
     "app.graphLegendRing": "圆环：评分",
     "app.graphLegendArc": "弧线：选取率",
@@ -1496,6 +1498,47 @@ function attachGraphEvents(visibleEdges, nodeById) {
     return best;
   };
 
+  const edgeHitGeometry = hitElements.map((hit, edgeIndex) => {
+    const edge = visibleEdges[Number(hit.dataset.edge)];
+    if (!edge) return null;
+    return {
+      edgeIndex: Number(hit.dataset.edge),
+      edge,
+      x1: Number(hit.getAttribute("x1")),
+      y1: Number(hit.getAttribute("y1")),
+      x2: Number(hit.getAttribute("x2")),
+      y2: Number(hit.getAttribute("y2")),
+      halfWidth: (Number(hit.getAttribute("stroke-width")) || 16) / 2,
+    };
+  }).filter(Boolean);
+
+  const connectionAtPointer = (event) => {
+    const svg = el.graphCanvas.querySelector("svg");
+    if (!svg || !edgeHitGeometry.length) return null;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const px = ((event.clientX - rect.left) / rect.width) * GRAPH_WIDTH;
+    const py = ((event.clientY - rect.top) / rect.height) * GRAPH_HEIGHT;
+    let best = null;
+    for (const hit of edgeHitGeometry) {
+      const dx = hit.x2 - hit.x1;
+      const dy = hit.y2 - hit.y1;
+      const lengthSq = dx * dx + dy * dy;
+      let t = lengthSq > 0 ? ((px - hit.x1) * dx + (py - hit.y1) * dy) / lengthSq : 0;
+      t = clamp(t, 0, 1);
+      const closestX = hit.x1 + t * dx;
+      const closestY = hit.y1 + t * dy;
+      const distance = Math.hypot(px - closestX, py - closestY);
+      if (distance > hit.halfWidth) continue;
+      if (!best
+        || distance < best.distance - 1e-9
+        || (Math.abs(distance - best.distance) <= 1e-9 && edgeStrength(hit.edge) > edgeStrength(best.hit.edge))) {
+        best = { hit, distance };
+      }
+    }
+    return best ? best.hit : null;
+  };
+
   nodeElements.forEach((nodeEl) => {
     const heroId = Number(nodeEl.dataset.hero);
     const node = nodeById.get(heroId);
@@ -1504,9 +1547,19 @@ function attachGraphEvents(visibleEdges, nodeById) {
       const connection = focusConnection(heroId);
       return connection ? edgeTooltipHtml(connection, nodeById) : nodeTooltipHtml(node);
     };
-    const enter = (event) => {
+    const hover = (event) => {
       nodeEl.classList.add("show-label");
       el.graphCanvas.classList.add("node-hovering");
+      const overlapped = connectionAtPointer(event);
+      if (overlapped) {
+        edgeElements.forEach((line) => {
+          const active = Number(line.dataset.edge) === overlapped.edgeIndex;
+          line.classList.toggle("edge-active", active);
+          line.classList.toggle("edge-dim", !active);
+        });
+        placeGraphTooltip(event, edgeTooltipHtml(overlapped.edge, nodeById));
+        return;
+      }
       edgeElements.forEach((line) => {
         const edge = visibleEdges[Number(line.dataset.edge)];
         const incident = edge && (edge.a === heroId || edge.b === heroId);
@@ -1515,8 +1568,8 @@ function attachGraphEvents(visibleEdges, nodeById) {
       });
       placeGraphTooltip(event, tooltipHtml());
     };
-    nodeEl.addEventListener("mouseenter", enter);
-    nodeEl.addEventListener("mousemove", (event) => placeGraphTooltip(event, tooltipHtml()));
+    nodeEl.addEventListener("mouseenter", hover);
+    nodeEl.addEventListener("mousemove", hover);
     nodeEl.addEventListener("mouseleave", () => {
       if (nodeEl.dataset.label !== "1" && !nodeEl.classList.contains("related") && !nodeEl.classList.contains("focused")) {
         nodeEl.classList.remove("show-label");
