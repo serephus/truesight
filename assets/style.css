@@ -534,8 +534,13 @@ body[data-view="graph"] #view-graph .graph-canvas {
 .graph-node.show-label .node-label { opacity: 1; }
 .graph-node:hover .node-disc,
 .graph-node:focus-visible .node-disc { stroke: var(--accent); stroke-width: 1.5px; }
-.graph-node.dimmed { opacity: .22; }
-.graph-node.focused .node-ring { stroke-width: 4.5; }
+.graph-node.related { opacity: .64; }
+.graph-node.dimmed { opacity: .16; }
+.graph-node.focused { opacity: 1; }
+.graph-node.focused .node-ring {
+  stroke-width: 4.5;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, .55)) drop-shadow(0 0 5px rgba(212, 176, 106, .65));
+}
 .graph-node.focused .node-label { fill: var(--accent-bright); }
 .graph-tooltip {
   position: absolute;
