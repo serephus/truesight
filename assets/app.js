@@ -918,6 +918,11 @@ function selectGraphEdges(edges, focusIds, kind) {
         chosen.set(`${edge.kind}:${edge.a}:${edge.b}`, edge);
       }
     }
+    for (const edge of filtered) {
+      if (focusSet.has(edge.a) && focusSet.has(edge.b)) {
+        chosen.set(`${edge.kind}:${edge.a}:${edge.b}`, edge);
+      }
+    }
     return [...chosen.values()].sort((a, b) => edgeStrength(b) - edgeStrength(a));
   }
   const buckets = new Map();
