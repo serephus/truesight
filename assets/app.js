@@ -22,6 +22,10 @@ const TRANSLATIONS = {
     "app.graphAgainst": "Matchups",
     "app.graphRefresh": "Refresh",
     "app.graphReset": "Clear focus",
+    "app.graphGroups": "Pick groups",
+    "app.graphGroupA": "Group A",
+    "app.graphGroupB": "Group B",
+    "app.graphGroupClear": "Clear groups",
     "app.graphLegendRing": "Ring: rating",
     "app.graphLegendArc": "Avatar size: pick rate",
     "app.graphLegendGood": "Good synergy",
@@ -117,6 +121,8 @@ const TRANSLATIONS = {
     "graph.wrShort": "WR",
     "graph.games": "{count} games",
     "graph.clickToFocus": "Click to focus · Shift+click to multi-select · F: only focused",
+    "graph.clickToGroup": "Click to assign to Group {group}",
+    "graph.groupSummary": "Group A: {a} · Group B: {b} · synergy within groups, matchups between groups",
     "graph.jointWith": "with",
     "graph.jointVs": "vs",
     "graph.playsWell": "Plays well with",
@@ -192,6 +198,10 @@ const TRANSLATIONS = {
     "app.graphAgainst": "对位",
     "app.graphRefresh": "刷新",
     "app.graphReset": "清除聚焦",
+    "app.graphGroups": "分组模式",
+    "app.graphGroupA": "A 组",
+    "app.graphGroupB": "B 组",
+    "app.graphGroupClear": "清除分组",
     "app.graphLegendRing": "圆环：评分",
     "app.graphLegendArc": "头像大小：选取率",
     "app.graphLegendGood": "配合良好",
@@ -287,6 +297,8 @@ const TRANSLATIONS = {
     "graph.wrShort": "胜率",
     "graph.games": "{count} 场",
     "graph.clickToFocus": "点击聚焦 · Shift+点击多选 · F：仅聚焦",
+    "graph.clickToGroup": "点击加入 {group} 组",
+    "graph.groupSummary": "A 组：{a} · B 组：{b} · 组内显示协同，组间显示对位",
     "graph.jointWith": "与",
     "graph.jointVs": "对阵",
     "graph.playsWell": "配合良好",
@@ -402,6 +414,9 @@ const state = {
   graphKind: "both",
   graphFocus: null,
   graphOnlyFocused: false,
+  graphGroupMode: false,
+  graphGroupActive: "a",
+  graphGroups: { a: new Set(), b: new Set() },
   graphPositions: new Map(),
   graphRequest: 0,
   graphFetchedAt: 0,
@@ -442,6 +457,13 @@ const el = {
   graphTooltip: $("graph-tooltip"),
   graphRefresh: $("graph-refresh"),
   graphReset: $("graph-reset"),
+  graphGroupToggle: $("graph-group-toggle"),
+  graphGroupPicker: $("graph-group-picker"),
+  graphGroupA: $("graph-group-a"),
+  graphGroupB: $("graph-group-b"),
+  graphGroupACount: $("graph-group-a-count"),
+  graphGroupBCount: $("graph-group-b-count"),
+  graphGroupClear: $("graph-group-clear"),
   statsSummary: $("stats-summary"),
   chartTotalGames: $("chart-total-games"),
   durationCard: $("stats-duration-card"),
@@ -1235,6 +1257,29 @@ function assignGraphSlots(nodes, positions, visibleEdges, significantEdges) {
 
 const GRAPH_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
+function pruneGraphGroups(validIds) {
+  for (const groupKey of ["a", "b"]) {
+    const group = state.graphGroups[groupKey];
+    for (const id of [...group]) {
+      if (!validIds.has(id)) group.delete(id);
+    }
+  }
+}
+
+function updateGraphGroupControls() {
+  const active = state.graphGroupMode;
+  el.graphGroupToggle.classList.toggle("active", active);
+  el.graphGroupToggle.setAttribute("aria-pressed", String(active));
+  el.graphGroupPicker.hidden = !active;
+  el.graphGroupA.classList.toggle("active", state.graphGroupActive === "a");
+  el.graphGroupB.classList.toggle("active", state.graphGroupActive === "b");
+  el.graphGroupA.setAttribute("aria-pressed", String(state.graphGroupActive === "a"));
+  el.graphGroupB.setAttribute("aria-pressed", String(state.graphGroupActive === "b"));
+  el.graphGroupACount.textContent = String(state.graphGroups.a.size);
+  el.graphGroupBCount.textContent = String(state.graphGroups.b.size);
+  el.graphGroupClear.disabled = state.graphGroups.a.size === 0 && state.graphGroups.b.size === 0;
+}
+
 async function loadGraph({ force = false } = {}) {
   const period = state.period;
   const hasFreshData = state.graph
@@ -1248,11 +1293,12 @@ async function loadGraph({ force = false } = {}) {
   state.graphPeriod = period;
   state.graphFetchedAt = Date.now();
   const nodes = data.nodes || [];
+  const nodeIds = new Set(nodes.map((node) => node.hero_id));
   if (state.graphFocus) {
-    const nodeIds = new Set(nodes.map((node) => node.hero_id));
     state.graphFocus = new Set([...state.graphFocus].filter((id) => nodeIds.has(id)));
     if (!state.graphFocus.size) state.graphFocus = null;
   }
+  pruneGraphGroups(nodeIds);
   updateGraphFrame();
   ensureGraphPositions(nodes);
   const allEdges = data.edges || [];
@@ -1289,12 +1335,15 @@ function nodeTooltipHtml(node) {
   const pickRate = (Number(node.pick_rate || 0) * 100).toFixed(2);
   const winRate = (Number(node.win_rate || 0) * 100).toFixed(1);
   const roles = node.roles?.length ? roleLabels(node.roles.slice(0, 3)).join(", ") : "";
+  const hint = state.graphGroupMode
+    ? t("graph.clickToGroup", { group: state.graphGroupActive.toUpperCase() })
+    : t("graph.clickToFocus");
   return `
     <div class="tip-title">#${node.rank} ${esc(heroDisplayName(node))}</div>
     <div class="tip-line">${esc(t("graph.rating"))} <b>${num(node.rating)}</b> ±${num(node.rating_se)} · ${deltaHtml(node.delta)}</div>
     <div class="tip-line">${esc(t("graph.pickRate"))} <b>${pickRate}%</b> · ${esc(t("graph.winRate"))} <b>${winRate}%</b></div>
     <div class="tip-line">${esc(t("graph.games", { count: num(node.games) }))}${roles ? ` · ${esc(roles)}` : ""}</div>
-    <div class="tip-hint">${esc(t("graph.clickToFocus"))}</div>`;
+    <div class="tip-hint">${esc(hint)}</div>`;
 }
 
 function edgeTooltipHtml(edge, nodeById, preferredHeroId = null) {
@@ -1348,6 +1397,7 @@ function renderGraph() {
   const nodes = data.nodes || [];
   const allEdges = data.edges || [];
   hideGraphTooltip();
+  updateGraphGroupControls();
   if (!nodes.length) {
     el.graphSummary.innerHTML = `<span>${esc(t("graph.noRatingsPeriod"))}</span>`;
     el.graphCanvas.innerHTML = `<p class="muted chart-empty">${esc(t("graph.noRelationshipData"))}</p>`;
@@ -1355,24 +1405,50 @@ function renderGraph() {
     return;
   }
   const nodeById = new Map(nodes.map((node) => [node.hero_id, node]));
+  pruneGraphGroups(new Set(nodeById.keys()));
   if (state.graphFocus) {
     const validFocus = new Set([...state.graphFocus].filter((id) => nodeById.has(id)));
     state.graphFocus = validFocus.size ? validFocus : null;
   }
+  const groupMode = state.graphGroupMode;
+  const groupA = state.graphGroups.a;
+  const groupB = state.graphGroups.b;
+  const hasGroupMembers = groupMode && (groupA.size > 0 || groupB.size > 0);
   const focusIds = state.graphFocus;
   const focusNodes = focusIds ? [...focusIds].map((id) => nodeById.get(id)) : [];
   const hasFocus = focusNodes.length > 0;
   if (!hasFocus) state.graphOnlyFocused = false;
-  const onlyFocused = hasFocus && state.graphOnlyFocused;
-  const focusedEdges = selectGraphEdges(allEdges, focusIds, state.graphKind);
-  const visibleEdges = onlyFocused
-    ? focusedEdges.filter((edge) => focusIds.has(edge.a) && focusIds.has(edge.b))
-    : focusedEdges;
-  const displayNodes = onlyFocused
-    ? nodes.filter((node) => focusIds.has(node.hero_id))
-    : nodes;
+  const onlyFocused = !groupMode && hasFocus && state.graphOnlyFocused;
+  let visibleEdges;
+  let displayNodes = nodes;
+  if (groupMode) {
+    if (!hasGroupMembers) {
+      visibleEdges = selectGraphEdges(allEdges, null, state.graphKind);
+    } else {
+      const kind = state.graphKind;
+      visibleEdges = allEdges.filter((edge) => {
+        if (!edge.significant) return false;
+        if (kind !== "both" && edge.kind !== kind) return false;
+        const aA = groupA.has(edge.a);
+        const aB = groupB.has(edge.a);
+        const bA = groupA.has(edge.b);
+        const bB = groupB.has(edge.b);
+        if (edge.kind === "with") return (aA && bA) || (aB && bB);
+        if (edge.kind === "against") return (aA && bB) || (aB && bA);
+        return false;
+      }).sort((a, b) => edgeStrength(b) - edgeStrength(a));
+    }
+  } else {
+    const focusedEdges = selectGraphEdges(allEdges, focusIds, state.graphKind);
+    visibleEdges = onlyFocused
+      ? focusedEdges.filter((edge) => focusIds.has(edge.a) && focusIds.has(edge.b))
+      : focusedEdges;
+    displayNodes = onlyFocused
+      ? nodes.filter((node) => focusIds.has(node.hero_id))
+      : nodes;
+  }
   const neighborIds = new Set();
-  if (hasFocus) {
+  if (!groupMode && hasFocus) {
     for (const focusId of focusIds) neighborIds.add(focusId);
     for (const edge of visibleEdges) {
       if (focusIds.has(edge.a)) neighborIds.add(edge.b);
@@ -1436,6 +1512,11 @@ function renderGraph() {
     let marker = "";
     if (edge.kind === "with") {
       color = edge.lift >= 0 ? GRAPH_COLORS.synergyPositive : GRAPH_COLORS.synergyNegative;
+    } else if (groupMode && hasGroupMembers) {
+      const groupAHero = groupA.has(edge.a) ? edge.a : groupA.has(edge.b) ? edge.b : null;
+      const advantage = groupAHero != null ? relativeEdgeLift(edge, groupAHero) >= 0 : edge.lift >= 0;
+      color = advantage ? GRAPH_COLORS.matchupAdvantage : GRAPH_COLORS.matchupDisadvantage;
+      marker = ` marker-end="url(#graph-arrow-${advantage ? "advantage" : "disadvantage"})"`;
     } else if (hasFocus) {
       const focusId = preferredFocusForEdge(edge, focusIds);
       const advantage = focusId != null ? relativeEdgeLift(edge, focusId) >= 0 : true;
@@ -1454,12 +1535,24 @@ function renderGraph() {
   for (const node of displayNodes) {
     const pos = state.graphPositions.get(node.hero_id) || { x: GRAPH_WIDTH / 2, y: GRAPH_HEIGHT / 2 };
     const classes = ["graph-node"];
-    if (hasFocus) {
+    const inGroupA = groupA.has(node.hero_id);
+    const inGroupB = groupB.has(node.hero_id);
+    if (groupMode) {
+      if (inGroupA) classes.push("group-a");
+      else if (inGroupB) classes.push("group-b");
+      else if (hasGroupMembers) classes.push("group-idle");
+    } else if (hasFocus) {
       if (focusIds.has(node.hero_id)) classes.push("focused");
       else if (neighborIds.has(node.hero_id)) classes.push("related");
       else classes.push("dimmed");
     }
-    const persistentLabel = hasFocus ? neighborIds.has(node.hero_id) : node.rank <= 12;
+    let persistentLabel;
+    if (groupMode) {
+      if (inGroupA || inGroupB) persistentLabel = true;
+      else persistentLabel = !hasGroupMembers && node.rank <= 12;
+    } else {
+      persistentLabel = hasFocus ? neighborIds.has(node.hero_id) : node.rank <= 12;
+    }
     if (persistentLabel) classes.push("show-label");
     const ringColor = ratingColor(Number(node.rating || 1500), minRating, maxRating);
     const nodeRadius = nodeRadiusById.get(node.hero_id) || GRAPH_NODE_RADIUS;
@@ -1511,12 +1604,14 @@ function renderGraph() {
       nodes: `<b>${displayNodes.length}</b>`,
       edges: `<b>${visibleEdges.length}</b>`,
     })}</span>`,
-    `<span>${hasFocus
-      ? t("graph.focusedOn", { name: focusNodes.map((node) => `<b>${esc(heroDisplayName(node))}</b>`).join(", ") })
-      : esc(t("graph.unfocused"))}</span>`,
+    `<span>${groupMode
+      ? t("graph.groupSummary", { a: `<b>${groupA.size}</b>`, b: `<b>${groupB.size}</b>` })
+      : hasFocus
+        ? t("graph.focusedOn", { name: focusNodes.map((node) => `<b>${esc(heroDisplayName(node))}</b>`).join(", ") })
+        : esc(t("graph.unfocused"))}</span>`,
   ].join("");
 
-  el.graphReset.hidden = !hasFocus;
+  el.graphReset.hidden = groupMode || !hasFocus;
   attachGraphEvents(visibleEdges, nodeById);
 }
 
@@ -1646,6 +1741,19 @@ function attachGraphEvents(visibleEdges, nodeById) {
       hideGraphTooltip();
     });
     const focus = (additive) => {
+      if (state.graphGroupMode) {
+        const targetKey = state.graphGroupActive;
+        const target = state.graphGroups[targetKey];
+        const other = state.graphGroups[targetKey === "a" ? "b" : "a"];
+        if (target.has(heroId)) {
+          target.delete(heroId);
+        } else {
+          other.delete(heroId);
+          target.add(heroId);
+        }
+        renderGraph();
+        return;
+      }
       const next = state.graphFocus ? new Set(state.graphFocus) : new Set();
       if (additive) {
         if (next.has(heroId)) next.delete(heroId);
@@ -1945,6 +2053,27 @@ el.graphReset.addEventListener("click", () => {
   state.graphFocus = null;
   renderGraph();
 });
+el.graphGroupToggle.addEventListener("click", () => {
+  state.graphGroupMode = !state.graphGroupMode;
+  if (state.graphGroupMode) {
+    state.graphFocus = null;
+    state.graphOnlyFocused = false;
+  }
+  renderGraph();
+});
+el.graphGroupA.addEventListener("click", () => {
+  state.graphGroupActive = "a";
+  renderGraph();
+});
+el.graphGroupB.addEventListener("click", () => {
+  state.graphGroupActive = "b";
+  renderGraph();
+});
+el.graphGroupClear.addEventListener("click", () => {
+  state.graphGroups.a.clear();
+  state.graphGroups.b.clear();
+  renderGraph();
+});
 document.querySelectorAll("[data-close]").forEach((node) => {
   node.addEventListener("click", closeModal);
 });
@@ -1952,6 +2081,9 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!el.modal.hidden) {
       closeModal();
+    } else if (state.view === "graph" && state.graphGroupMode) {
+      state.graphGroupMode = false;
+      renderGraph();
     } else if (state.view === "graph" && state.graphFocus != null) {
       state.graphFocus = null;
       renderGraph();

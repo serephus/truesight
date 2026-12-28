@@ -75,6 +75,16 @@
           </div>
           <button id="graph-refresh" class="graph-reset" type="button" data-i18n="app.graphRefresh">Refresh</button>
           <button id="graph-reset" class="graph-reset" type="button" hidden data-i18n="app.graphReset">Clear focus</button>
+          <button id="graph-group-toggle" class="graph-reset" type="button" aria-pressed="false" data-i18n="app.graphGroups">Pick groups</button>
+          <div id="graph-group-picker" class="graph-group-picker" hidden>
+            <button id="graph-group-a" class="group-chip active" type="button" aria-pressed="true">
+              <i class="group-dot group-dot-a"></i><span data-i18n="app.graphGroupA">Group A</span> <b id="graph-group-a-count">0</b>
+            </button>
+            <button id="graph-group-b" class="group-chip" type="button" aria-pressed="false">
+              <i class="group-dot group-dot-b"></i><span data-i18n="app.graphGroupB">Group B</span> <b id="graph-group-b-count">0</b>
+            </button>
+            <button id="graph-group-clear" class="graph-reset" type="button" data-i18n="app.graphGroupClear">Clear groups</button>
+          </div>
           <div class="graph-legend">
             <span class="legend-item"><i class="legend-ring"></i><span data-i18n="app.graphLegendRing">Ring: rating</span></span>
             <span class="legend-item"><i class="legend-size"></i><span data-i18n="app.graphLegendArc">Avatar size: pick rate</span></span>
