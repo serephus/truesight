@@ -2,6 +2,12 @@ name: Development
 
 on:
   workflow_dispatch:
+    inputs:
+      title:
+        description: Pull request title
+        type: string
+
+run-name: "${{ inputs.title || 'Development' }}"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
