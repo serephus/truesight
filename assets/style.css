@@ -458,6 +458,28 @@ h3.section { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; c
   transition: .15s ease;
 }
 .graph-reset:hover { border-color: rgba(212, 176, 106, .5); color: var(--accent-bright); background: rgba(212, 176, 106, .08); }
+.graph-reset.active { border-color: rgba(212, 176, 106, .55); color: var(--accent-bright); background: rgba(212, 176, 106, .12); }
+.graph-reset:disabled { opacity: .45; cursor: default; }
+.graph-group-picker { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line-soft);
+  background: rgba(10, 16, 22, .65);
+  color: var(--muted);
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  transition: .15s ease;
+}
+.group-chip:hover { color: var(--text); border-color: rgba(255, 255, 255, .2); }
+.group-chip.active { color: var(--accent-bright); border-color: rgba(212, 176, 106, .55); background: rgba(212, 176, 106, .12); }
+#graph-group-b.active { color: #b7dcff; border-color: rgba(86, 168, 232, .6); background: rgba(86, 168, 232, .12); }
+.group-chip b { font-variant-numeric: tabular-nums; }
+.group-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.group-dot-a { background: var(--accent); }
+.group-dot-b { background: var(--info); }
 .graph-legend {
   display: flex;
   flex-wrap: wrap;
@@ -535,6 +557,21 @@ body[data-view="graph"] #view-graph .graph-canvas {
 .graph-node:hover .node-disc,
 .graph-node:focus-visible .node-disc { stroke: var(--accent); stroke-width: 1.5px; }
 .graph-node.related { opacity: .64; }
+.graph-node.group-idle { opacity: .32; }
+.graph-node.group-idle:hover,
+.graph-node.group-idle:focus-visible { opacity: .85; }
+.graph-node.group-a .node-ring {
+  stroke: var(--accent);
+  stroke-width: 4.5;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, .55)) drop-shadow(0 0 5px rgba(212, 176, 106, .65));
+}
+.graph-node.group-b .node-ring {
+  stroke: var(--info);
+  stroke-width: 4.5;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, .55)) drop-shadow(0 0 5px rgba(86, 168, 232, .65));
+}
+.graph-node.group-a .node-label { fill: var(--accent-bright); }
+.graph-node.group-b .node-label { fill: #b7dcff; }
 .graph-node.dimmed { opacity: .16; }
 .graph-node.focused { opacity: 1; }
 .graph-node.focused .node-ring {
