@@ -116,7 +116,7 @@ const TRANSLATIONS = {
     "graph.winRate": "Win rate",
     "graph.wrShort": "WR",
     "graph.games": "{count} games",
-    "graph.clickToFocus": "Click to focus · Shift+click to multi-select",
+    "graph.clickToFocus": "Click to focus · Shift+click to multi-select · F: only focused",
     "graph.jointWith": "with",
     "graph.jointVs": "vs",
     "graph.playsWell": "Plays well with",
@@ -286,7 +286,7 @@ const TRANSLATIONS = {
     "graph.winRate": "胜率",
     "graph.wrShort": "胜率",
     "graph.games": "{count} 场",
-    "graph.clickToFocus": "点击聚焦 · Shift+点击多选",
+    "graph.clickToFocus": "点击聚焦 · Shift+点击多选 · F：仅聚焦",
     "graph.jointWith": "与",
     "graph.jointVs": "对阵",
     "graph.playsWell": "配合良好",
@@ -401,6 +401,7 @@ const state = {
   graph: null,
   graphKind: "both",
   graphFocus: null,
+  graphOnlyFocused: false,
   graphPositions: new Map(),
   graphRequest: 0,
   graphFetchedAt: 0,
@@ -840,7 +841,12 @@ const GRAPH_NODE_MIN_RADIUS = 17;
 const GRAPH_NODE_MAX_RADIUS = 28;
 const GRAPH_ARROW_LENGTH = 14;
 const GRAPH_MIN_NODE_DISTANCE = 64;
+const GRAPH_MAX_NODE_DISTANCE = 88;
+const GRAPH_NODE_PACKING_FACTOR = 0.866;
 const GRAPH_CANVAS_MARGIN = 30;
+const GRAPH_PAD_X = 55;
+const GRAPH_PAD_TOP = 34;
+const GRAPH_PAD_BOTTOM = 64;
 const GRAPH_COLORS = {
   synergyPositive: "#62c787",
   synergyNegative: "#e06a63",
@@ -962,9 +968,18 @@ function ensureGraphPositions(nodes) {
   });
 }
 
-function separateGraphNodes(positions, minDistance) {
-  const maxX = GRAPH_WIDTH - GRAPH_CANVAS_MARGIN;
-  const maxY = GRAPH_HEIGHT - GRAPH_CANVAS_MARGIN;
+function graphMinNodeDistance(count) {
+  const usableWidth = Math.max(1, GRAPH_WIDTH - GRAPH_PAD_X * 2);
+  const usableHeight = Math.max(1, GRAPH_HEIGHT - GRAPH_PAD_TOP - GRAPH_PAD_BOTTOM);
+  const packed = Math.sqrt((usableWidth * usableHeight) / (Math.max(count, 1) * GRAPH_NODE_PACKING_FACTOR));
+  return clamp(packed, GRAPH_MIN_NODE_DISTANCE, GRAPH_MAX_NODE_DISTANCE);
+}
+
+function separateGraphNodes(positions, minDistance, bounds = null) {
+  const minX = bounds?.minX ?? GRAPH_CANVAS_MARGIN;
+  const minY = bounds?.minY ?? GRAPH_CANVAS_MARGIN;
+  const maxX = bounds?.maxX ?? GRAPH_WIDTH - GRAPH_CANVAS_MARGIN;
+  const maxY = bounds?.maxY ?? GRAPH_HEIGHT - GRAPH_CANVAS_MARGIN;
   for (let pass = 0; pass < 400; pass += 1) {
     let moved = false;
     for (let i = 0; i < positions.length; i += 1) {
@@ -990,8 +1005,8 @@ function separateGraphNodes(positions, minDistance) {
     }
     if (!moved) return;
     for (const pos of positions) {
-      pos.x = clamp(pos.x, GRAPH_CANVAS_MARGIN, maxX);
-      pos.y = clamp(pos.y, GRAPH_CANVAS_MARGIN, maxY);
+      pos.x = clamp(pos.x, minX, maxX);
+      pos.y = clamp(pos.y, minY, maxY);
     }
   }
 }
@@ -1008,6 +1023,7 @@ function layoutGraph(nodes, edges, significantEdges = edges) {
     .filter(([a, b]) => a != null && b != null && a !== b);
   const width = GRAPH_WIDTH;
   const height = GRAPH_HEIGHT;
+  const minNodeDistance = graphMinNodeDistance(positions.length);
   const k = Math.sqrt((width * height) / Math.max(nodes.length, 1));
   const iterations = 220;
   for (let iteration = 0; iteration < iterations; iteration += 1) {
@@ -1030,8 +1046,8 @@ function layoutGraph(nodes, edges, significantEdges = edges) {
         dispY[i] += uy * repulsion;
         dispX[j] -= ux * repulsion;
         dispY[j] -= uy * repulsion;
-        if (dist < GRAPH_MIN_NODE_DISTANCE) {
-          const push = (GRAPH_MIN_NODE_DISTANCE - dist) * 0.5;
+        if (dist < minNodeDistance) {
+          const push = (minNodeDistance - dist) * 0.5;
           dispX[i] += ux * push;
           dispY[i] += uy * push;
           dispX[j] -= ux * push;
@@ -1068,8 +1084,14 @@ function layoutGraph(nodes, edges, significantEdges = edges) {
     }
   }
 
-  separateGraphNodes(positions, GRAPH_MIN_NODE_DISTANCE);
+  separateGraphNodes(positions, minNodeDistance);
   fitGraphPositions(positions);
+  separateGraphNodes(positions, minNodeDistance, {
+    minX: GRAPH_PAD_X,
+    maxX: GRAPH_WIDTH - GRAPH_PAD_X,
+    minY: GRAPH_PAD_TOP,
+    maxY: GRAPH_HEIGHT - GRAPH_PAD_BOTTOM,
+  });
   const assigned = assignGraphSlots(nodes, positions, edges, significantEdges);
   for (const pos of assigned) {
     state.graphPositions.set(pos.id, { x: pos.x, y: pos.y });
@@ -1091,17 +1113,14 @@ function fitGraphPositions(positions) {
   const maxY = Math.max(...positions.map((pos) => pos.y));
   const spanX = Math.max(maxX - minX, 1);
   const spanY = Math.max(maxY - minY, 1);
-  const padX = 55;
-  const padTop = 34;
-  const padBottom = 64;
-  const availableX = GRAPH_WIDTH - padX * 2;
-  const availableY = GRAPH_HEIGHT - padTop - padBottom;
+  const availableX = GRAPH_WIDTH - GRAPH_PAD_X * 2;
+  const availableY = GRAPH_HEIGHT - GRAPH_PAD_TOP - GRAPH_PAD_BOTTOM;
   const scaleX = availableX / spanX;
   const scaleY = availableY / spanY;
   const centerX = (minX + maxX) / 2;
   const centerY = (minY + maxY) / 2;
   const targetX = GRAPH_WIDTH / 2;
-  const targetY = padTop + availableY / 2;
+  const targetY = GRAPH_PAD_TOP + availableY / 2;
   for (const pos of positions) {
     pos.x = targetX + (pos.x - centerX) * scaleX;
     pos.y = targetY + (pos.y - centerY) * scaleY;
@@ -1343,7 +1362,15 @@ function renderGraph() {
   const focusIds = state.graphFocus;
   const focusNodes = focusIds ? [...focusIds].map((id) => nodeById.get(id)) : [];
   const hasFocus = focusNodes.length > 0;
-  const visibleEdges = selectGraphEdges(allEdges, focusIds, state.graphKind);
+  if (!hasFocus) state.graphOnlyFocused = false;
+  const onlyFocused = hasFocus && state.graphOnlyFocused;
+  const focusedEdges = selectGraphEdges(allEdges, focusIds, state.graphKind);
+  const visibleEdges = onlyFocused
+    ? focusedEdges.filter((edge) => focusIds.has(edge.a) && focusIds.has(edge.b))
+    : focusedEdges;
+  const displayNodes = onlyFocused
+    ? nodes.filter((node) => focusIds.has(node.hero_id))
+    : nodes;
   const neighborIds = new Set();
   if (hasFocus) {
     for (const focusId of focusIds) neighborIds.add(focusId);
@@ -1424,7 +1451,7 @@ function renderGraph() {
 
   const defs = [];
   const nodeMarkup = [];
-  for (const node of nodes) {
+  for (const node of displayNodes) {
     const pos = state.graphPositions.get(node.hero_id) || { x: GRAPH_WIDTH / 2, y: GRAPH_HEIGHT / 2 };
     const classes = ["graph-node"];
     if (hasFocus) {
@@ -1481,7 +1508,7 @@ function renderGraph() {
   el.graphSummary.innerHTML = [
     `<span><b>${esc(periodLabel)}</b> ${esc(t("graph.window"))}${windowRange ? ` · ${windowRange}` : ""}</span>`,
     `<span>${t("graph.summaryEdges", {
-      nodes: `<b>${nodes.length}</b>`,
+      nodes: `<b>${displayNodes.length}</b>`,
       edges: `<b>${visibleEdges.length}</b>`,
     })}</span>`,
     `<span>${hasFocus
@@ -1922,13 +1949,23 @@ document.querySelectorAll("[data-close]").forEach((node) => {
   node.addEventListener("click", closeModal);
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  if (!el.modal.hidden) {
-    closeModal();
-  } else if (state.view === "graph" && state.graphFocus != null) {
-    state.graphFocus = null;
-    renderGraph();
+  if (event.key === "Escape") {
+    if (!el.modal.hidden) {
+      closeModal();
+    } else if (state.view === "graph" && state.graphFocus != null) {
+      state.graphFocus = null;
+      renderGraph();
+    }
+    return;
   }
+  if (state.view !== "graph" || !el.modal.hidden || !state.graphFocus || !state.graph) return;
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key.toLowerCase() !== "f") return;
+  const target = event.target;
+  if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']")) return;
+  event.preventDefault();
+  state.graphOnlyFocused = !state.graphOnlyFocused;
+  renderGraph();
 });
 
 applyStaticTranslations();
