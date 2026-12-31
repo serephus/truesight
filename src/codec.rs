@@ -1,6 +1,6 @@
 use crate::model::{
-    CollectorState, CollectorStats, HeroRow, HeroStatCounts, HistoryRecord, HourlyGameStats,
-    MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord, SynergyCounts,
+    BackfillState, CollectorState, CollectorStats, HeroRow, HeroStatCounts, HistoryRecord,
+    HourlyGameStats, MatchupCounts, ModelRecord, RatingRecord, SnapshotRecord, SynergyCounts,
 };
 use redb::{TypeName, Value};
 
@@ -363,6 +363,53 @@ impl Value for CollectorState {
     }
 }
 
+impl Value for BackfillState {
+    type SelfType<'a>
+        = BackfillState
+    where
+        Self: 'a;
+    type AsBytes<'a>
+        = Vec<u8>
+    where
+        Self: 'a;
+
+    fn fixed_width() -> Option<usize> {
+        Some(21)
+    }
+
+    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+    where
+        Self: 'a,
+    {
+        let mut decoder = Decoder::new(data);
+        let has_next = decoder.bool();
+        let next_hi = decoder.u64();
+        let state = BackfillState {
+            ceiling_seq: decoder.u64(),
+            next_hi: has_next.then_some(next_hi),
+            min_start_time: decoder.u32(),
+        };
+        decoder.finish();
+        state
+    }
+
+    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+    where
+        Self: 'b,
+    {
+        let mut encoder = Encoder::new();
+        encoder.bool(value.next_hi.is_some());
+        encoder.u64(value.next_hi.unwrap_or(0));
+        encoder.u64(value.ceiling_seq);
+        encoder.u32(value.min_start_time);
+        encoder.finish()
+    }
+
+    fn type_name() -> TypeName {
+        TypeName::new("truesight::BackfillState")
+    }
+}
+
 struct Encoder {
     bytes: Vec<u8>,
 }
@@ -627,6 +674,24 @@ mod tests {
         assert_eq!(
             CollectorState::from_bytes(&CollectorState::as_bytes(&empty)),
             empty
+        );
+
+        let backfill = BackfillState {
+            ceiling_seq: 123_456,
+            next_hi: Some(120_000),
+            min_start_time: 1_700_000_000,
+        };
+        assert_eq!(
+            BackfillState::from_bytes(&BackfillState::as_bytes(&backfill)),
+            backfill
+        );
+        let done = BackfillState {
+            next_hi: None,
+            ..backfill
+        };
+        assert_eq!(
+            BackfillState::from_bytes(&BackfillState::as_bytes(&done)),
+            done
         );
 
         let snapshot = SnapshotRecord {

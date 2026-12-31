@@ -48,7 +48,14 @@ pub struct CollectorConfig {
     pub max_poll_interval: Duration,
     pub batch_size: u32,
     pub start_seq: Option<u64>,
+    pub backfill: BackfillConfig,
     pub lag_report: LagReportConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackfillConfig {
+    pub enabled: bool,
+    pub days: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -162,6 +169,11 @@ impl Config {
         let snapshot_retention_days = env_u32("TRUESIGHT_SNAPSHOT_RETENTION_DAYS", 90)?;
         let aggregate_retention_days = env_u32("TRUESIGHT_AGGREGATE_RETENTION_DAYS", 90)?;
 
+        let backfill_enabled = env_bool("TRUESIGHT_BACKFILL_ENABLED", true)?;
+        let backfill_days = env_u32("TRUESIGHT_BACKFILL_DAYS", 30)?;
+        if backfill_enabled && backfill_days == 0 {
+            bail!("TRUESIGHT_BACKFILL_DAYS must be greater than zero when backfill is enabled");
+        }
         let lag_report_enabled = env_bool("TRUESIGHT_LAG_REPORT_ENABLED", false)?;
         let telegram = read_telegram()?;
         if lag_report_enabled && telegram.is_none() {
@@ -193,6 +205,10 @@ impl Config {
                             .with_context(|| format!("invalid TRUESIGHT_START_SEQ: {v}"))
                     })
                     .transpose()?,
+                backfill: BackfillConfig {
+                    enabled: backfill_enabled,
+                    days: backfill_days,
+                },
                 lag_report: LagReportConfig {
                     enabled: lag_report_enabled,
                     interval: lag_report_interval,

@@ -1,5 +1,5 @@
-use crate::config::CollectorConfig;
-use crate::model::{HeadSample, Match};
+use crate::config::{BackfillConfig, CollectorConfig};
+use crate::model::{BackfillState, HeadSample, Match};
 use crate::steam::{Head, SteamClient, Throttle};
 use crate::storage::Store;
 use crate::telegram::TelegramClient;
@@ -69,6 +69,11 @@ impl RateGovernor {
 
     fn rate_cap(&self) -> f64 {
         self.max_rate
+    }
+
+    fn backfill_allowed(&self, now: Instant) -> bool {
+        self.last_rate_limit
+            .is_none_or(|last| now.saturating_duration_since(last) >= RATE_LIMIT_COOLDOWN)
     }
 
     /// Only call this on global 429 evidence. A single per-key 429 is handled
@@ -150,17 +155,25 @@ impl RateGovernor {
 }
 
 /// Serializes all Steam requests at the current rate and supports cooldowns.
+/// `next` is the scheduled slot for the live collector; lower-priority backfill
+/// requests may only use free slots between live calls and never exceed the
+/// governor's rate cap.
 #[derive(Debug)]
 struct RequestGate {
     next: Instant,
     rate: f64,
+    cap_rate: f64,
+    last_request_at: Option<Instant>,
 }
 
 impl RequestGate {
     fn new(rate: f64) -> Self {
+        let rate = rate.max(0.0001);
         Self {
             next: Instant::now(),
-            rate: rate.max(0.0001),
+            rate,
+            cap_rate: rate,
+            last_request_at: None,
         }
     }
 
@@ -168,16 +181,46 @@ impl RequestGate {
         self.rate = rate.max(0.0001);
     }
 
+    fn set_cap_rate(&mut self, cap_rate: f64) {
+        self.cap_rate = cap_rate.max(self.rate).max(0.0001);
+    }
+
     fn defer(&mut self, delay: Duration) {
         self.next = self.next.max(Instant::now() + delay);
     }
 
+    fn earliest_after_cap(&self, now: Instant) -> Instant {
+        let interval = Duration::from_secs_f64(1.0 / self.cap_rate);
+        self.last_request_at
+            .map(|last| last + interval)
+            .unwrap_or(now)
+            .max(now)
+    }
+
+    /// Returns when a backfill request may start before the next live slot.
+    /// A small margin avoids backfill stealing a live slot when the next live
+    /// request is already due.
+    fn backfill_slot(&self, now: Instant) -> Option<Instant> {
+        let earliest = self.earliest_after_cap(now);
+        (earliest + Duration::from_millis(100) < self.next).then_some(earliest)
+    }
+
+    async fn wait_backfill_slot(&self, slot: Instant, ct: &CancellationToken) -> bool {
+        slot <= Instant::now() || sleep_until_or_cancel(ct, slot).await
+    }
+
+    fn mark_backfill_request(&mut self, now: Instant) {
+        self.last_request_at = Some(now);
+    }
+
     async fn wait(&mut self, ct: &CancellationToken) -> bool {
         let now = Instant::now();
-        if self.next > now && !sleep_until_or_cancel(ct, self.next).await {
+        let next = self.next.max(self.earliest_after_cap(now));
+        if next > now && !sleep_until_or_cancel(ct, next).await {
             return false;
         }
         let now = Instant::now();
+        self.last_request_at = Some(now);
         self.next = now + Duration::from_secs_f64(1.0 / self.rate);
         true
     }
@@ -579,6 +622,59 @@ fn format_duration(total_secs: u64) -> String {
     }
 }
 
+fn initialize_backfill(
+    store: &Store,
+    cfg: &BackfillConfig,
+    cursor: u64,
+) -> Result<Option<BackfillState>> {
+    if !cfg.enabled {
+        return Ok(None);
+    }
+
+    let state = match store.load_backfill_state()? {
+        Some(state) => state,
+        None => {
+            let stats = store.load_stats()?;
+            if stats.matches_stored > 0 {
+                warn!(
+                    cursor,
+                    matches_stored = stats.matches_stored,
+                    "no backfill record exists for an already populated database; skipping backfill"
+                );
+                return Ok(None);
+            }
+            let ceiling = cursor.saturating_add(1);
+            let min_start_time = now_secs().saturating_sub(cfg.days.saturating_mul(86_400));
+            let state = store.init_backfill_state(ceiling, min_start_time)?;
+            info!(
+                ceiling_seq = state.ceiling_seq,
+                next_hi = ?state.next_hi,
+                min_start_time = state.min_start_time,
+                days = cfg.days,
+                "initialized match history backfill"
+            );
+            state
+        }
+    };
+
+    if state.next_hi.is_some() {
+        info!(
+            ceiling_seq = state.ceiling_seq,
+            next_hi = ?state.next_hi,
+            min_start_time = state.min_start_time,
+            "resuming match history backfill"
+        );
+        Ok(Some(state))
+    } else {
+        info!(
+            ceiling_seq = state.ceiling_seq,
+            min_start_time = state.min_start_time,
+            "match history backfill already complete"
+        );
+        Ok(None)
+    }
+}
+
 pub async fn run(
     store: Store,
     steam: SteamClient,
@@ -614,12 +710,15 @@ pub async fn run(
         }
     };
 
+    let mut backfill = initialize_backfill(&store, &cfg.backfill, cursor)?;
+
     let mut governor = RateGovernor::new(
         cfg.poll_interval,
         cfg.min_poll_interval,
         cfg.max_poll_interval,
     );
     let mut gate = RequestGate::new(governor.rate());
+    gate.set_cap_rate(governor.rate_cap());
     let mut head = HeadState::new(Some(cursor));
     let restored = load_head_history(&store);
     let now_ms = now_millis();
@@ -635,6 +734,8 @@ pub async fn run(
     let mut last_head_refresh: Option<Instant> = None;
     let mut consecutive_errors = 0u32;
     let mut consecutive_empty = 0u32;
+    let mut backfill_errors = 0u32;
+    let mut backfill_pause_until: Option<Instant> = None;
     let mut throttle_tracker = ThrottleTracker::new(steam.key_count());
 
     let telegram = cfg
@@ -669,7 +770,7 @@ pub async fn run(
         "collector rate initialized"
     );
 
-    loop {
+    'collector: loop {
         if ct.is_cancelled() {
             break;
         }
@@ -759,8 +860,171 @@ pub async fn run(
             Some(lag) => governor.target_rate(head.rate_mps(), lag, cfg.batch_size),
             None => governor.rate_cap(),
         };
-        let effective_rate = governor.rate().min(target_rate);
+        let mut effective_rate = governor.rate().min(target_rate);
         gate.set_rate(effective_rate);
+        gate.set_cap_rate(governor.rate_cap());
+
+        if let Some(state) = backfill.as_mut()
+            && !behind
+            && governor.backfill_allowed(Instant::now())
+        {
+            let mut finished = false;
+            loop {
+                let now = Instant::now();
+                if backfill_pause_until.is_some_and(|until| now < until) {
+                    break;
+                }
+                if !governor.backfill_allowed(now) {
+                    break;
+                }
+                let Some(slot) = gate.backfill_slot(now) else {
+                    break;
+                };
+                if !gate.wait_backfill_slot(slot, &ct).await {
+                    break 'collector;
+                }
+                let now = Instant::now();
+                if now >= gate.next {
+                    break;
+                }
+
+                let Some(hi) = state.next_hi else {
+                    finished = true;
+                    break;
+                };
+                if hi == 0 {
+                    store.store_backfill_games(&[], None, now_secs())?;
+                    state.next_hi = None;
+                    finished = true;
+                    break;
+                }
+                let width = u64::from(cfg.batch_size.max(1));
+                let lo = hi.saturating_sub(width);
+                gate.mark_backfill_request(now);
+                let response = steam.fetch_by_sequence(lo, cfg.batch_size).await;
+                let now = Instant::now();
+                let limited = response.throttle.is_limited();
+                let global = assess_throttle(
+                    &response.throttle,
+                    response.result.is_ok(),
+                    &mut throttle_tracker,
+                    &mut governor,
+                    &mut gate,
+                    now,
+                );
+                gate.set_cap_rate(governor.rate_cap());
+                if limited {
+                    if !global {
+                        debug!(
+                            keys = ?response.throttle.keys(),
+                            "per-key rate limit on backfill request; pausing backfill"
+                        );
+                    }
+                    backfill_pause_until = Some(
+                        now + if global {
+                            GLOBAL_LIMIT_COOLDOWN
+                        } else {
+                            RATE_LIMIT_RETRY
+                        },
+                    );
+                }
+
+                match response.result {
+                    Ok(values) => {
+                        let (games, reached_cutoff, selected) =
+                            select_backfill_batch(&values, lo, hi, state.min_start_time);
+                        let next_hi = if reached_cutoff || lo == 0 {
+                            None
+                        } else {
+                            Some(lo)
+                        };
+                        match store.store_backfill_games(&games, next_hi, now_secs()) {
+                            Ok(rated) => {
+                                backfill_errors = 0;
+                                state.next_hi = next_hi;
+                                debug!(
+                                    lo,
+                                    hi,
+                                    fetched = values.len(),
+                                    selected,
+                                    stored = games.len(),
+                                    rated,
+                                    next_hi = ?next_hi,
+                                    limited,
+                                    global,
+                                    "stored backfill sequence chunk"
+                                );
+                                if next_hi.is_none() {
+                                    finished = true;
+                                    break;
+                                }
+                            }
+                            Err(error) => {
+                                let delay = error_backoff(backfill_errors);
+                                backfill_errors = backfill_errors.saturating_add(1);
+                                backfill_pause_until = Some(now + delay);
+                                warn!(
+                                    error = %format!("{error:#}"),
+                                    lo,
+                                    hi,
+                                    delay_ms = delay.as_millis(),
+                                    "failed to store backfill chunk, will retry"
+                                );
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if limited {
+                            warn!(
+                                error = %format!("{error:#}"),
+                                global,
+                                lo,
+                                hi,
+                                "Steam rate limited backfill request; pausing backfill"
+                            );
+                            if backfill_pause_until.is_none_or(|until| until <= now) {
+                                backfill_pause_until = Some(
+                                    now + if global {
+                                        GLOBAL_LIMIT_COOLDOWN
+                                    } else {
+                                        RATE_LIMIT_RETRY
+                                    },
+                                );
+                            }
+                        } else {
+                            let delay = error_backoff(backfill_errors);
+                            backfill_errors = backfill_errors.saturating_add(1);
+                            backfill_pause_until = Some(now + delay);
+                            warn!(
+                                error = %format!("{error:#}"),
+                                lo,
+                                hi,
+                                delay_ms = delay.as_millis(),
+                                "Steam backfill request failed; pausing backfill"
+                            );
+                        }
+                        break;
+                    }
+                }
+                if limited {
+                    break;
+                }
+            }
+            if finished {
+                let ceiling_seq = state.ceiling_seq;
+                let min_start_time = state.min_start_time;
+                info!(
+                    ceiling_seq,
+                    min_start_time, "match history backfill complete"
+                );
+                backfill = None;
+            }
+        }
+
+        effective_rate = governor.rate().min(target_rate);
+        gate.set_rate(effective_rate);
+        gate.set_cap_rate(governor.rate_cap());
 
         if !gate.wait(&ct).await {
             break;
@@ -807,6 +1071,7 @@ pub async fn run(
                         );
                     }
                     gate.defer(MIN_ERROR_BACKOFF);
+                    backfill_pause_until = Some(now + MIN_ERROR_BACKOFF);
                 } else {
                     consecutive_empty = 0;
                 }
@@ -836,7 +1101,9 @@ pub async fn run(
                         lag_matches = lag_matches.unwrap_or(0),
                         "Steam returned a non-advancing sequence batch; backing off"
                     );
-                    gate.defer(error_backoff(consecutive_errors));
+                    let delay = error_backoff(consecutive_errors);
+                    gate.defer(delay);
+                    backfill_pause_until = Some(now + delay);
                     consecutive_errors = consecutive_errors.saturating_add(1);
                     continue;
                 }
@@ -866,7 +1133,9 @@ pub async fn run(
                             lag_matches = lag_matches.unwrap_or(0),
                             "failed to store batch, will retry"
                         );
-                        gate.defer(error_backoff(consecutive_errors));
+                        let delay = error_backoff(consecutive_errors);
+                        gate.defer(delay);
+                        backfill_pause_until = Some(now + delay);
                         consecutive_errors = consecutive_errors.saturating_add(1);
                         continue;
                     }
@@ -903,6 +1172,13 @@ pub async fn run(
             }
             Err(error) => {
                 if limited {
+                    backfill_pause_until = Some(
+                        now + if global {
+                            GLOBAL_LIMIT_COOLDOWN
+                        } else {
+                            RATE_LIMIT_RETRY
+                        },
+                    );
                     warn!(
                         error = %format!("{error:#}"),
                         request_rate = governor.rate(),
@@ -914,6 +1190,7 @@ pub async fn run(
                     let delay = error_backoff(consecutive_errors);
                     consecutive_errors = consecutive_errors.saturating_add(1);
                     gate.defer(delay);
+                    backfill_pause_until = Some(now + delay);
                     warn!(
                         error = %format!("{error:#}"),
                         delay_ms = delay.as_millis(),
@@ -1011,6 +1288,53 @@ async fn notify_parse_error(
             "parse error notification not sent because Telegram is not configured"
         ),
     }
+}
+
+/// Select matches belonging to the sequence chunk `[lo, hi)` that are within
+/// the backfill time window. Returns `(games, reached_cutoff, selected_count)`;
+/// matches in sparse gaps or newer than `hi` are ignored.
+fn select_backfill_batch(
+    values: &[serde_json::Value],
+    lo: u64,
+    hi: u64,
+    min_start_time: u32,
+) -> (Vec<Match>, bool, usize) {
+    let mut games = Vec::new();
+    let mut selected = 0usize;
+    let mut any_in_range = false;
+    let mut max_start_time = 0u32;
+
+    for value in values {
+        let Some(seq) = value.get("match_seq_num").and_then(|v| v.as_u64()) else {
+            warn!("skipping backfill match without match_seq_num");
+            continue;
+        };
+        if seq < lo || seq >= hi {
+            continue;
+        }
+        any_in_range = true;
+        selected += 1;
+
+        let start_time = value
+            .get("start_time")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        max_start_time = max_start_time.max(start_time);
+        if start_time < min_start_time {
+            continue;
+        }
+        match Match::from_value(value) {
+            Ok(game) => games.push(game),
+            Err(error) => warn!(
+                error = %format!("{error:#}"),
+                match_seq_num = seq,
+                "skipping malformed match during backfill"
+            ),
+        }
+    }
+
+    let reached_cutoff = any_in_range && max_start_time > 0 && max_start_time < min_start_time;
+    (games, reached_cutoff, selected)
 }
 
 fn store_batch(store: &Store, values: &[serde_json::Value], cursor: u64) -> Result<BatchOutcome> {
@@ -1763,6 +2087,82 @@ mod tests {
         assert!(message.contains("Max time lag: unknown"));
         assert!(message.contains("Current time lag: unknown"));
         assert!(message.contains("Samples: 0 known, 1 unknown"));
+    }
+
+    #[test]
+    fn backfill_batch_filters_sequence_range_gaps_and_cutoff() {
+        let match_value = |id: u64, seq: u64, start_time: u32| {
+            serde_json::json!({
+                "match_id": id,
+                "match_seq_num": seq,
+                "start_time": start_time,
+                "duration": 2400,
+                "lobby_type": 7,
+                "game_mode": 22,
+                "radiant_win": true,
+                "players": [],
+            })
+        };
+        let values = vec![
+            // Older match outside the chunk.
+            match_value(1, 95, 200),
+            // Inside the chunk but below the cutoff.
+            match_value(2, 101, 100),
+            // Inside the chunk and in range; adjacent sequence IDs have gaps.
+            match_value(3, 110, 200),
+            match_value(4, 131, 150),
+            // Newer than the chunk boundary (sparse response overshoot).
+            match_value(5, 200, 250),
+        ];
+        let (games, reached_cutoff, selected) = select_backfill_batch(&values, 100, 200, 150);
+        assert_eq!(selected, 3);
+        assert_eq!(games.len(), 2);
+        assert!(!reached_cutoff);
+
+        let old_values = vec![match_value(6, 101, 100), match_value(7, 120, 149)];
+        let (games, reached_cutoff, selected) = select_backfill_batch(&old_values, 100, 200, 150);
+        assert_eq!(selected, 2);
+        assert!(games.is_empty());
+        assert!(reached_cutoff);
+    }
+
+    #[test]
+    fn backfill_initializes_once_for_fresh_storage() {
+        let store = Store::in_memory().unwrap();
+        let cfg = BackfillConfig {
+            enabled: true,
+            days: 30,
+        };
+        let state = initialize_backfill(&store, &cfg, 20_000).unwrap().unwrap();
+        assert_eq!(state.ceiling_seq, 20_001);
+        assert_eq!(state.next_hi, Some(20_001));
+
+        let state = initialize_backfill(&store, &cfg, 30_000).unwrap().unwrap();
+        assert_eq!(state.ceiling_seq, 20_001);
+        assert_eq!(state.next_hi, Some(20_001));
+    }
+
+    #[test]
+    fn backfill_skips_populated_storage_without_state() {
+        let store = Store::in_memory().unwrap();
+        let game = Match::from_value(&serde_json::json!({
+            "match_id": 1,
+            "match_seq_num": 20,
+            "start_time": 1_700_000_000u32,
+            "duration": 2400,
+            "lobby_type": 7,
+            "game_mode": 22,
+            "radiant_win": true,
+            "players": [],
+        }))
+        .unwrap();
+        store.store_games(&[game], 42, 1_000).unwrap();
+        let cfg = BackfillConfig {
+            enabled: true,
+            days: 30,
+        };
+        assert!(initialize_backfill(&store, &cfg, 42).unwrap().is_none());
+        assert_eq!(store.load_backfill_state().unwrap(), None);
     }
 
     #[test]

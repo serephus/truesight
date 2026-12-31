@@ -1,7 +1,7 @@
 use crate::model::{
-    CollectorState, CollectorStats, HeadSample, HeroRow, HeroStatCounts, HeroStatRow, HistoryPoint,
-    HistoryRecord, HourlyGameStats, Match, MatchupCounts, MatchupRow, SnapshotRecord,
-    SynergyCounts, SynergyRow,
+    BackfillState, CollectorState, CollectorStats, HeadSample, HeroRow, HeroStatCounts,
+    HeroStatRow, HistoryPoint, HistoryRecord, HourlyGameStats, Match, MatchupCounts, MatchupRow,
+    SnapshotRecord, SynergyCounts, SynergyRow,
 };
 use crate::period::RatingPeriod;
 use anyhow::{Context, Result};
@@ -13,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const COLLECTOR_STATE_TABLE: TableDefinition<(), CollectorState> =
     TableDefinition::new("collector_state");
+const BACKFILL_STATE_TABLE: TableDefinition<(), BackfillState> =
+    TableDefinition::new("backfill_state");
 const HEAD_SAMPLES_TABLE: TableDefinition<u64, u64> = TableDefinition::new("head_samples");
 const HEROES_TABLE: TableDefinition<u16, HeroRow> = TableDefinition::new("heroes");
 const MATCHUPS_TABLE: TableDefinition<(u32, u16, u16), MatchupCounts> =
@@ -70,6 +72,11 @@ pub struct HeroAggregate {
     pub wins: u64,
 }
 
+enum StoreProgress {
+    Live(u64),
+    Backfill(Option<u64>),
+}
+
 impl Store {
     pub fn open(path: impl AsRef<Path>, cache_bytes: usize) -> Result<Self> {
         let path = path.as_ref();
@@ -104,6 +111,7 @@ impl Store {
         let write = self.db.begin_write()?;
         {
             write.open_table(COLLECTOR_STATE_TABLE)?;
+            write.open_table(BACKFILL_STATE_TABLE)?;
             write.open_table(HEAD_SAMPLES_TABLE)?;
             write.open_table(HEROES_TABLE)?;
             write.open_table(MATCHUPS_TABLE)?;
@@ -151,6 +159,40 @@ impl Store {
         Ok(self.load_collector_state()?.stats)
     }
 
+    pub fn load_backfill_state(&self) -> Result<Option<BackfillState>> {
+        let read = self.db.begin_read()?;
+        let table = read.open_table(BACKFILL_STATE_TABLE)?;
+        Ok(table.get(())?.map(|guard| guard.value()))
+    }
+
+    /// Persist backfill state only when storage has no existing record. Returns
+    /// the stored record, either the existing one or the newly seeded one.
+    pub fn init_backfill_state(
+        &self,
+        ceiling_seq: u64,
+        min_start_time: u32,
+    ) -> Result<BackfillState> {
+        let write = self.db.begin_write()?;
+        let state = {
+            let mut table = write.open_table(BACKFILL_STATE_TABLE)?;
+            let existing = table.get(())?.map(|guard| guard.value());
+            match existing {
+                Some(state) => state,
+                None => {
+                    let state = BackfillState {
+                        ceiling_seq,
+                        next_hi: Some(ceiling_seq),
+                        min_start_time,
+                    };
+                    table.insert((), state)?;
+                    state
+                }
+            }
+        };
+        write.commit()?;
+        Ok(state)
+    }
+
     pub fn load_head_samples(&self) -> Result<Vec<HeadSample>> {
         let read = self.db.begin_read()?;
         let table = read.open_table(HEAD_SAMPLES_TABLE)?;
@@ -185,9 +227,30 @@ impl Store {
         Ok(())
     }
 
-    /// Store hourly aggregates and collector metadata, and advance the cursor
-    /// in the same transaction so crash replay cannot double count a batch.
+    /// Store hourly aggregates and collector metadata, and advance the live
+    /// cursor in the same transaction so crash replay cannot double count a
+    /// batch.
     pub fn store_games(&self, games: &[Match], cursor: u64, ingested_at: u32) -> Result<usize> {
+        self.store_games_with_progress(games, StoreProgress::Live(cursor), ingested_at)
+    }
+
+    /// Store backfilled hourly aggregates and advance the backfill boundary in
+    /// the same transaction without touching the live collector cursor.
+    pub fn store_backfill_games(
+        &self,
+        games: &[Match],
+        next_hi: Option<u64>,
+        ingested_at: u32,
+    ) -> Result<usize> {
+        self.store_games_with_progress(games, StoreProgress::Backfill(next_hi), ingested_at)
+    }
+
+    fn store_games_with_progress(
+        &self,
+        games: &[Match],
+        progress: StoreProgress,
+        ingested_at: u32,
+    ) -> Result<usize> {
         let mut accumulator = crate::model::Accumulator::default();
         for game in games {
             accumulator.add(game);
@@ -265,7 +328,20 @@ impl Store {
             }
         }
 
-        collector_state.cursor = Some(cursor);
+        match progress {
+            StoreProgress::Live(cursor) => {
+                collector_state.cursor = Some(cursor);
+            }
+            StoreProgress::Backfill(next_hi) => {
+                let mut table = write.open_table(BACKFILL_STATE_TABLE)?;
+                let mut state = table
+                    .get(())?
+                    .context("backfill state is not initialized")?
+                    .value();
+                state.next_hi = next_hi;
+                table.insert((), state)?;
+            }
+        }
         {
             let mut table = write.open_table(COLLECTOR_STATE_TABLE)?;
             table.insert((), collector_state)?;
@@ -748,6 +824,42 @@ mod tests {
         let hero1 = heroes.iter().find(|h| h.hero_id == 1).unwrap();
         assert_eq!(hero1.games, 2);
         assert_eq!(hero1.wins, 2);
+    }
+
+    #[test]
+    fn backfill_state_is_seeded_once_and_advances_without_live_cursor() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.load_backfill_state().unwrap(), None);
+        let seeded = store.init_backfill_state(500, 1_000).unwrap();
+        assert_eq!(seeded.ceiling_seq, 500);
+        assert_eq!(seeded.next_hi, Some(500));
+        assert_eq!(seeded.min_start_time, 1_000);
+
+        let existing = store.init_backfill_state(999, 9_999).unwrap();
+        assert_eq!(existing, seeded);
+
+        let game = Match::from_value(&fixture_match(1, true)).unwrap();
+        store
+            .store_games(std::slice::from_ref(&game), 42, 1_000)
+            .unwrap();
+        assert_eq!(store.load_cursor().unwrap(), Some(42));
+
+        store
+            .store_backfill_games(&[game], Some(400), 1_100)
+            .unwrap();
+        let state = store.load_backfill_state().unwrap().unwrap();
+        assert_eq!(state.next_hi, Some(400));
+        assert_eq!(state.ceiling_seq, 500);
+        assert_eq!(store.load_cursor().unwrap(), Some(42));
+        let stats = store.load_stats().unwrap();
+        assert_eq!(stats.matches_stored, 2);
+        assert_eq!(stats.latest_ingest_time, 1_100);
+
+        store.store_backfill_games(&[], None, 1_200).unwrap();
+        let done = store.load_backfill_state().unwrap().unwrap();
+        assert_eq!(done.next_hi, None);
+        assert_eq!(store.load_cursor().unwrap(), Some(42));
+        assert_eq!(store.load_stats().unwrap().latest_ingest_time, 1_100);
     }
 
     #[test]
