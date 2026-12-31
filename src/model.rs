@@ -485,6 +485,16 @@ pub struct CollectorState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackfillState {
+    /// Exclusive upper sequence boundary; backfill never stores at or above it.
+    pub ceiling_seq: u64,
+    /// Next exclusive upper boundary to process. `None` means complete.
+    pub next_hi: Option<u64>,
+    /// Oldest match start time that may be stored by backfill.
+    pub min_start_time: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadSample {
     pub at_ms: u64,
     pub seq: u64,

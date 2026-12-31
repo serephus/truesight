@@ -59,9 +59,12 @@ TRUESIGHT_COLLECTOR_ENABLED=false TRUESIGHT_RANKER_ENABLED=false cargo run
 
 Truesight tails the newest public matches from Steam's match history endpoint.
 
-- On first start it begins at the newest match; it does not download historical
-  data. A sequence override (`TRUESIGHT_START_SEQ`) can be used to backfill.
-- It resumes from a checkpoint after restarts, filling the downtime gap.
+- On first start live collection begins at the newest match. It persists a
+  separate backfill record and uses spare collector capacity to backfill up to
+  30 days of older matches in newest-first sequence chunks. A sequence override
+  (`TRUESIGHT_START_SEQ`) can be used to change the live starting point.
+- It resumes the live cursor and any unfinished backfill from checkpoints after
+  restarts, filling the downtime gap without overlapping sequence ranges.
 - Ranked All Pick games with 10 players, at least 10 minutes of play, and no
   abandons feed the rating model. Other public matches still count toward game
   and mode statistics.
@@ -155,7 +158,9 @@ boolean values fail at startup instead of silently falling back.
 | `TRUESIGHT_MIN_POLL_INTERVAL_MS` | `2000` | Fastest polling interval |
 | `TRUESIGHT_MAX_POLL_INTERVAL_MS` | `30000` | Slowest polling interval |
 | `TRUESIGHT_BATCH_SIZE` | `100` | Matches per Steam request (max 100) |
-| `TRUESIGHT_START_SEQ` | latest | First-boot sequence override / backfill start |
+| `TRUESIGHT_START_SEQ` | latest | First-boot live sequence override |
+| `TRUESIGHT_BACKFILL_ENABLED` | `true` | Use spare capacity to backfill older matches |
+| `TRUESIGHT_BACKFILL_DAYS` | `30` | Days of history covered when backfill is initialized |
 | `TRUESIGHT_RANKER_ENABLED` | `true` | Enable rating fits |
 | `TRUESIGHT_RANK_INTERVAL_SECS` | `300` | Seconds between rating fits |
 | `TRUESIGHT_REGULARIZATION` | `1.0` | L2 regularization strength |
@@ -232,8 +237,12 @@ systemd hardening.
 
 ## Limits and things to know
 
-- **No history backfill by default.** A fresh database starts from the newest
-  public match; ratings become useful as games accumulate.
+- **History backfill uses spare capacity.** Backfill walks sequence intervals
+  newest-first only while live collection is caught up and below the rate cap,
+  handling sequence gaps without overlapping live data. It can be disabled with
+  `TRUESIGHT_BACKFILL_ENABLED=false`. Fresh databases initialize backfill state
+  automatically; existing databases without persisted backfill state log a
+  warning and skip backfill.
 - **Average hero effect only.** The rating model still fits average hero
   effects and does not feed same-team synergy or player skill back into
   ratings. The relationship graph shows synergy separately, shrunk toward

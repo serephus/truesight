@@ -114,6 +114,18 @@ in
         default = null;
         description = "Sequence to start from on first boot. Defaults to the newest public match.";
       };
+      backfill = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Use spare collector capacity to backfill matches older than the first live match.";
+        };
+        days = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 30;
+          description = "How many days of history backfill may cover when initialized.";
+        };
+      };
       lagReport = {
         enable = lib.mkOption {
           type = lib.types.bool;
@@ -305,6 +317,8 @@ in
             "TRUESIGHT_MIN_POLL_INTERVAL_MS=${toString cfg.collector.minPollIntervalMs}"
             "TRUESIGHT_MAX_POLL_INTERVAL_MS=${toString cfg.collector.maxPollIntervalMs}"
             "TRUESIGHT_BATCH_SIZE=${toString cfg.collector.batchSize}"
+            "TRUESIGHT_BACKFILL_ENABLED=${bool cfg.collector.backfill.enable}"
+            "TRUESIGHT_BACKFILL_DAYS=${toString cfg.collector.backfill.days}"
             "TRUESIGHT_LAG_REPORT_ENABLED=${bool cfg.collector.lagReport.enable}"
             "TRUESIGHT_LAG_REPORT_INTERVAL_SECS=${toString cfg.collector.lagReport.intervalSecs}"
             "TRUESIGHT_RANKER_ENABLED=${bool cfg.ranker.enable}"
